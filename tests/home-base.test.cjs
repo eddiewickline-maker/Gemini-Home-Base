@@ -30,7 +30,7 @@ test('corrupt existing data cannot be silently overwritten',()=>{let b=boot({[OL
 test('Dixie sync merges first upload, pulls remote changes, and pauses on overlapping edits',async()=>{
  let remote={revision:0,state:{version:2,rooms:[{id:'sp_fiction',name:'Literary Fiction',icon:'📖'}],items:[]}},calls=0, key='test-only-key-not-a-real-secret-000000';
  let b=boot({},async(url,opts)=>{calls++;assert.match(url,/workers.dev\/api\/state$/);assert.equal(opts.headers.Authorization,'Bearer '+key);if(opts.method==='PUT'){let data=JSON.parse(opts.body);if(data.revision!==remote.revision)return {ok:false,status:409,json:async()=>({error:'Conflict'})};remote={revision:remote.revision+1,state:data.state}}return {ok:true,status:200,json:async()=>structuredClone(remote)}});
- b.run("change(s=>s.items.push({id:'local',room:'sp_fiction',kind:'note',title:'Local note',note:'*keep*',tags:[],favorite:false,created:1,url:'',format:'markdown'}))");
+ b.run("change(s=>s.items.push({id:'local',room:'sp_notebook_writing',kind:'note',title:'Local note',note:'*keep*',tags:[],favorite:false,created:1,url:'',format:'markdown'}))");
  assert.equal(calls,0);b.run("syncKey="+JSON.stringify(key));await b.run("syncVault(true)");assert.equal(remote.state.items[0].title,'Local note');
  assert.ok(!Array.from(b.storage.values()).some(x=>x.includes(key)));
  remote.state.items[0].title='Gemini edit';remote.revision++;await b.run("syncVault(true)");assert.equal(b.run("state.items[0].title"),'Gemini edit');
@@ -61,4 +61,25 @@ test('private Notebook URLs can be saved as project workspaces without rewriting
  b.get('itemForm').handlers.submit({preventDefault(){}});
  assert.equal(b.run('state.items[0].url'),'https://notebook.google.com/notebook/example');
  assert.equal(b.run('state.items[0].room'),'sp_notebook_art');
+});
+
+test('cleanup removes only empty original default spaces, keeps notes, renamed rooms, and notebook spaces',()=>{
+ const rooms=[{id:'sp_fiction',name:'Literary Fiction',icon:'📖'},{id:'sp_gamedev',name:'2D Game Dev',icon:'🕹️'},{id:'sp_garage',name:'Garage & Repairs',icon:'🔧'},{id:'sp_electronics',name:'My electronics',icon:'⚡'},{id:'sp_vintage',name:'Vintage & Odds',icon:'🧭'},{id:'sp_notebook_art',name:'Game Art',icon:'🗺️'},{id:'custom',name:'Custom space',icon:'✦'}];
+ const saved={version:2,rooms,items:[{id:'keep',room:'sp_fiction',kind:'note',title:'First Transmission',note:'Keep',tags:[],favorite:false,created:1,url:''}]};
+ const b=boot({[KEY]:saved,gemini_home_base_notebook_spaces_v1:true});
+ assert.deepEqual(json(b,'state.rooms.map(r=>r.id)'),['sp_fiction','sp_electronics','sp_notebook_art','custom']);
+ assert.deepEqual(json(b,'state.items'),saved.items);
+ assert.equal(b.storage.get('gemini_home_base_old_empty_spaces_v1'),'true');
+ assert.deepEqual(json(boot(),'state.rooms.map(r=>r.name)'),['Writing notes','House projects','Work notes','RX and diet','Game Art']);
+});
+test('first sync cleanup preserves remotely occupied old spaces and removes only their empty peers',async()=>{
+ const room=(id,name)=>({id,name,icon:'✦'});
+ let remote={revision:2,state:{version:2,rooms:[room('sp_garage','Garage & Repairs'),room('sp_vintage','Vintage & Odds')],items:[{id:'remote',room:'sp_garage',kind:'note',title:'Remote note',note:'Keep',tags:[],favorite:false,created:1,url:''}]}};
+ const b=boot({},async(url,opts)=>{if(opts.method==='PUT'){let data=JSON.parse(opts.body);remote={revision:remote.revision+1,state:data.state}}return{ok:true,json:async()=>structuredClone(remote)}});
+ b.run("syncKey='test-only-key-not-real-00000000000'");
+ await b.run('syncVault(true)');
+ assert.ok(remote.state.rooms.some(r=>r.id==='sp_garage'));
+ assert.ok(!remote.state.rooms.some(r=>r.id==='sp_vintage'));
+ assert.equal(remote.state.items[0].title,'Remote note');
+ assert.equal(b.storage.get('gemini_home_base_old_empty_spaces_synced_v1'),'true');
 });

@@ -52,6 +52,14 @@ dialog{background:linear-gradient(130deg,#2a2030,#1b1724);border:1px solid #9a6f
 
 'use strict';
 const KEY='gemini_home_base_v2', LEGACY_KEY='gemini_home_base_v1', $=id=>document.getElementById(id);
+const OLD_SPACE_CLEANUP='gemini_home_base_old_empty_spaces_v1', OLD_SPACE_SYNC_CLEANUP='gemini_home_base_old_empty_spaces_synced_v1';
+const OLD_DEFAULT_SPACES=new Map([['sp_fiction','Literary Fiction'],['sp_gamedev','2D Game Dev'],['sp_garage','Garage & Repairs'],['sp_electronics',"Kids' Electronics"],['sp_vintage','Vintage & Odds']]);
+function removeUnusedOriginalSpaces(collection){
+ const occupied=new Set(collection.items.map(item=>item.room));
+ const rooms=collection.rooms.filter(room=>OLD_DEFAULT_SPACES.get(room.id)!==room.name||occupied.has(room.id));
+ // Never discard custom/renamed spaces or any space containing an entry.
+ return rooms.length&&rooms.length!==collection.rooms.length?{...collection,rooms}:collection;
+}
 const NOTEBOOK_UPGRADE='gemini_home_base_notebook_spaces_v1';
 const NOTEBOOK_SPACES=[
  {id:'sp_notebook_writing',name:'Writing notes',icon:'📖'},
@@ -69,7 +77,7 @@ function addNotebookSpaces(collection){
  }
  return rooms.length===collection.rooms.length?collection:{...collection,rooms};
 }
-const defaults=()=>addNotebookSpaces({version:2,rooms:[{id:'sp_fiction',name:'Literary Fiction',icon:'📖'},{id:'sp_gamedev',name:'2D Game Dev',icon:'🕹️'},{id:'sp_garage',name:'Garage & Repairs',icon:'🔧'},{id:'sp_electronics',name:"Kids' Electronics",icon:'⚡'},{id:'sp_vintage',name:'Vintage & Odds',icon:'🧭'}],items:[]});
+const defaults=()=>addNotebookSpaces({version:2,rooms:[],items:[]});
 const uid=()=>crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2);
 const validUrl=s=>{try{let u=new URL(s);return ['http:','https:'].includes(u.protocol)&&!u.username&&!u.password?u.href:null}catch{return null}};
 const text=(x,max)=>typeof x==='string'&&x.length<=max;
@@ -101,10 +109,15 @@ try{
   if(saved){try{if(upgraded!==state)localStorage.setItem(KEY,JSON.stringify(upgraded));localStorage.setItem(NOTEBOOK_UPGRADE,'true')}catch{/* Retry on a later save/startup. */}}
   state=upgraded;
  }
+ if(localStorage.getItem(OLD_SPACE_CLEANUP)!=='true'){
+  const cleaned=removeUnusedOriginalSpaces(state);
+  if(saved){try{if(cleaned!==state)localStorage.setItem(KEY,JSON.stringify(cleaned));localStorage.setItem(OLD_SPACE_CLEANUP,'true')}catch{/* retry on next save/startup */}}
+  state=cleaned;
+ }
 }catch(e){state=defaults();storageError=true}
 let view='all', editing=null, editingRoom=null, actionId=null, dragId=null, timer, autoProjectFrom=null, noteFormat='plain', noteInitial='', previewing=false;
 function notify(msg){$('status').textContent=msg;$('status').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('status').hidden=true,5000)}
-function persist(next){try{if(storageError){notify('Existing data could not be read. Export or import a valid backup before saving.');return false}localStorage.setItem(KEY,JSON.stringify(next));try{localStorage.setItem(NOTEBOOK_UPGRADE,'true')}catch{}state=next;render();scheduleSync();return true}catch{notify('Could not save. Your browser storage may be full or blocked.');return false}}
+function persist(next){try{if(storageError){notify('Existing data could not be read. Export or import a valid backup before saving.');return false}localStorage.setItem(KEY,JSON.stringify(next));try{localStorage.setItem(NOTEBOOK_UPGRADE,'true');localStorage.setItem(OLD_SPACE_CLEANUP,'true')}catch{}state=next;render();scheduleSync();return true}catch{notify('Could not save. Your browser storage may be full or blocked.');return false}}
 function change(fn){let next=structuredClone(state);fn(next);try{return persist(validate(next))}catch(e){notify(e.message);return false}}
 function el(tag,cls,copy){let node=document.createElement(tag);if(cls)node.className=cls;if(copy!==undefined)node.textContent=copy;return node}
 function button(copy,cls,fn,label){let b=el('button',cls,copy);b.type='button';b.addEventListener('click',fn);if(label){b.setAttribute('aria-label',label);b.title=label}return b}
@@ -197,6 +210,7 @@ async function syncVault(manual){
  if(!manual&&(document.visibilityState==='hidden'||Array.from(document.querySelectorAll('dialog[open]')).some(d=>d.id!=='syncDialog')))return;
  const key=syncKey,generation=syncGeneration,local=state;syncBusy=true;$('syncNow').disabled=true;syncMessage('Contacting Dixie…');
  try{
+  let cleanupSync=false;try{cleanupSync=localStorage.getItem(OLD_SPACE_SYNC_CLEANUP)!=='true'}catch{}
   let remote=await vaultRequest(key);const localHash=await fingerprint(local),remoteHash=await fingerprint(remote.state);
   if(generation!==syncGeneration||state!==local)return;
   if(localHash===remoteHash){await saveSyncMeta(remote.revision,local)}
@@ -215,6 +229,9 @@ async function syncVault(manual){
     }else if(localChanged){next=local;upload=true}
     else{next=remote.state}
    }
+   // On the first reconciliation after this release, clean only empty original spaces
+   // from the chosen/merged collection, so remote-only entries still protect their spaces.
+   if(cleanupSync){next=removeUnusedOriginalSpaces(next);upload=(await fingerprint(next))!==remoteHash}
    if(generation!==syncGeneration||state!==local)return;
    if(upload)remote=await vaultRequest(key,'PUT',{revision:remote.revision,state:next});
    else remote={revision:remote.revision,state:next};
@@ -227,6 +244,7 @@ async function syncVault(manual){
     syncApplying=true;try{if(!persist(remote.state)){syncMeta=null;try{localStorage.removeItem(SYNC_META)}catch{}throw Error('Vault saved but local storage failed. Export a backup before retrying.')}}finally{syncApplying=false}
    }
   }
+  if(cleanupSync&&generation===syncGeneration){try{localStorage.setItem(OLD_SPACE_SYNC_CLEANUP,'true')}catch{}}
   syncWarning='';syncMessage('Synced safely · '+new Date().toLocaleTimeString());if(manual)notify('Dixie vault synced.');
  }catch(e){if(generation===syncGeneration)warnSync('Sync paused: '+(e.message||'Vault not reachable')+'. Local entries are safe.',manual)}
  finally{syncBusy=false;$('syncNow').disabled=false;if(state!==local&&syncKey&&generation===syncGeneration)scheduleSync()}
