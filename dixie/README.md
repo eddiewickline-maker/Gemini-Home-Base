@@ -14,3 +14,7 @@ Home Base is opt-in: the key remains in memory, sync pauses on network failure, 
 
 ## Tests
 `npm test` validates data mutation; `npm run test:bridge` builds the Worker and runs an OAuth and MCP integration test in Miniflare against isolated local bindings, not production. No real secrets are used.
+
+## Private connection diagnostics
+
+Open the Worker at /connection-status and enter the dashboard key. The report shows aggregate grant state, recent authorization-code exchange status and authenticated MCP method activity, without exposing credentials or vault contents. Detailed traces start with build 7; earlier grants may appear in aggregate counts. KV counts are eventually consistent and do not prove Gemini saved the app.

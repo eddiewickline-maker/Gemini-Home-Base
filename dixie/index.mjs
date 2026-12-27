@@ -57,6 +57,63 @@ async function saveConsentReceipt(env,claim,redirectTo){
  const sealed=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(claim.id)},await consentKey(env),enc.encode(redirectTo));
  await claim.db.prepare("UPDATE dixie_consent_receipts SET status='issued',receipt=?,completed=? WHERE id=? AND claimant=? AND status='pending'").bind(b64(iv)+'.'+b64(new Uint8Array(sealed)),Date.now(),claim.id,claim.claimant).run();
 }
+// Optional diagnostics: never store OAuth credentials, callback URLs, tool inputs,
+ // or vault contents. Failure to record diagnostics must not interrupt OAuth.
+async function traceIssue(env,redirect){
+ try{
+  const code=new URL(redirect).searchParams.get('code');if(!code)return;
+  const db=env.DB.withSession('first-primary');
+  await db.prepare('CREATE TABLE IF NOT EXISTS dixie_connection_trace (code_hash TEXT PRIMARY KEY, issued_at INTEGER NOT NULL, token_at INTEGER, token_status INTEGER, token_error TEXT)').run();
+  await db.prepare('CREATE TABLE IF NOT EXISTS dixie_mcp_trace (method TEXT PRIMARY KEY, last_at INTEGER NOT NULL, http_status INTEGER NOT NULL, calls INTEGER NOT NULL)').run();
+  await db.prepare('DELETE FROM dixie_connection_trace WHERE issued_at < ?').bind(Date.now()-86400000*7).run();
+  await db.prepare('INSERT OR IGNORE INTO dixie_connection_trace (code_hash,issued_at) VALUES (?,?)').bind(hex(await hash(code)),Date.now()).run();
+ }catch{}
+}
+async function traceToken(req,response,env){
+ try{
+  const form=new URLSearchParams(await req.text()),code=form.get('code');
+  if(form.get('grant_type')!=='authorization_code'||!code||code.length>1024||!code.startsWith('owner:'))return;
+  let error=null;
+  if(!response.ok){
+   const value=(await response.clone().json()).error;
+   error=['invalid_grant','invalid_client','invalid_request','invalid_target','invalid_scope','unauthorized_client','unsupported_grant_type','server_error'].includes(value)?value:'other';
+  }
+  await env.DB.prepare('UPDATE dixie_connection_trace SET token_at=?,token_status=?,token_error=? WHERE code_hash=?').bind(Date.now(),response.status,error,hex(await hash(code))).run();
+ }catch{}
+}
+async function traceMcp(req,response,env){
+ try{
+  const m=(await req.json()).method;
+  const method=['initialize','tools/list','tools/call','notifications/initialized','ping'].includes(m)?m:'other';
+  await env.DB.prepare('INSERT INTO dixie_mcp_trace (method,last_at,http_status,calls) VALUES (?,?,?,1) ON CONFLICT(method) DO UPDATE SET last_at=excluded.last_at,http_status=excluded.http_status,calls=calls+1').bind(method,Date.now(),response.status).run();
+ }catch{}
+}
+async function connectionStatus(req,env){
+ if(req.method==='GET')return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dixie // connection status</title><style>body{font:16px system-ui;margin:32px auto;max-width:480px;padding:16px;background:#111815;color:#e5e8dc}h1{color:#d4ee79}input,button{font:inherit;padding:12px;box-sizing:border-box;margin:8px 0}input{width:100%}</style><h1>Connection status</h1><p>Private diagnostic report. No notes, passwords, tokens or authorization codes will appear.</p><form method="post" action="/connection-status"><label for="key">Dashboard key</label><input id="key" name="key" type="password" autocomplete="current-password" required><button>Check connection</button></form></html>',{headers:securedHtml(new Headers())});
+ if(req.method!=='POST')return result({error:'Method not allowed'},405);
+ const origin=req.headers.get('Origin'),site=req.headers.get('Sec-Fetch-Site');
+ if((origin&&origin!=='null'&&origin!==new URL(req.url).origin)||(site&&!['same-origin','none'].includes(site)))return result({error:'Invalid origin'},403);
+ const body=await req.text();
+ if(body.length>4096||!configuredKey(env.DIXIE_DASHBOARD_KEY)||!await same(new URLSearchParams(body).get('key'),env.DIXIE_DASHBOARD_KEY))return result({error:'Unauthorized'},401);
+ let grants=null,consent=null,tokenExchanges=[],mcpActivity=[];
+ try{
+  // Read only aggregate flags from the pinned OAuth provider's grant records.
+  // KV is eventually consistent; counts are evidence, not a live connection test.
+  const keys=await env.OAUTH_KV.list({prefix:'grant:owner:',limit:100});
+  grants={pendingCode:0,exchanged:0,other:0,truncated:!keys.list_complete};
+  for(const k of keys.keys){
+   const g=await env.OAUTH_KV.get(k.name,{type:'json'});
+   if(g?.refreshTokenId)grants.exchanged++;
+   else if(g?.authCodeWrappedKey)grants.pendingCode++;
+   else grants.other++;
+  }
+ }catch{}
+ const db=env.DB.withSession('first-primary');
+ try{consent=await db.prepare('SELECT status,completed FROM dixie_consent_receipts ORDER BY expires DESC LIMIT 1').first()}catch{}
+ try{tokenExchanges=(await db.prepare('SELECT issued_at,token_at,token_status,token_error FROM dixie_connection_trace ORDER BY issued_at DESC LIMIT 5').all()).results}catch{}
+ try{mcpActivity=(await db.prepare('SELECT method,last_at,http_status,calls FROM dixie_mcp_trace ORDER BY last_at DESC').all()).results}catch{}
+ return result({build:'auth-diagnostics-7',latestConsent:consent,oauthGrants:grants,tokenExchanges,mcpActivity,note:'Grant counts include earlier attempts; HTTP success does not by itself prove Gemini saved the app. Detailed tracing starts with build 7.'});
+}
 async function retryConsent(env,claim){
  let row=claim.row;
  // A browser may make a second request while the first grant is still being issued.
@@ -128,7 +185,7 @@ const authHandler={async fetch(req,env){
    catch(e){if(e?.description!=='This authorization was not started in this browser; start again')throw e}
    if(!googleRedirect(request.redirectUri)||request.responseType!=='code'||request.codeChallengeMethod!=='S256'||!request.codeChallenge)return result({error:'Invalid Gemini authorization request.'},400);
    stage='issue-code';const {redirectTo}=await oauth.completeAuthorization({request,userId:'owner',metadata:{},scope:[scope],props:{userId:'owner',epoch:await epoch(env)}});
-   stage='record-code-receipt';await saveConsentReceipt(env,claim,redirectTo);
+   stage='record-code-receipt';await saveConsentReceipt(env,claim,redirectTo);await traceIssue(env,redirectTo);
    return continuePage(redirectTo,responseHeaders);
   }
   return result({error:'Method not allowed'},405);
@@ -183,15 +240,20 @@ export default {async fetch(req,env={},ctx){
  const path=new URL(req.url).pathname;
  if(req.method==='GET'&&(path==='/'||path==='/health')){
   let database=false;try{database=!!(env.DB&&await env.DB.prepare('SELECT 1 AS ok').first())}catch{}
-  return result({service:'Dixie Flatline',build:'auth-mobile-consent-6',status:ready(env)&&database?'ready-for-authorization':'setup-required',connected:false,database,oauthStorage:!!env.OAUTH_KV,ownerKey:configuredKey(env.DIXIE_OWNER_KEY),dashboardKey:configuredKey(env.DIXIE_DASHBOARD_KEY),message:'Health does not verify a Gemini connection.'});
+  return result({service:'Dixie Flatline',build:'auth-diagnostics-7',status:ready(env)&&database?'ready-for-authorization':'setup-required',connected:false,database,oauthStorage:!!env.OAUTH_KV,ownerKey:configuredKey(env.DIXIE_OWNER_KEY),dashboardKey:configuredKey(env.DIXIE_DASHBOARD_KEY),message:'Health does not verify a Gemini connection.'});
  }
  if(!ready(env))return result({error:'Private bridge is not configured yet.'},503);
+ if(path==='/connection-status')return connectionStatus(req,env);
  if(path==='/api/state')return dashboard(req,env);
  if(path.startsWith('/api/'))return result({error:'Not found'},404);
  const provider=new OAuthProvider({apiRoute:'/mcp',apiHandler:{async fetch(request,env,ctx){
    if(new URL(request.url).pathname!=='/mcp')return result({error:'Not found'},404);
    if(ctx.props?.userId!=='owner'||!await same(ctx.props?.epoch,await epoch(env)))return result({error:'Authorization expired; reconnect Gemini.'},401);
-   return createMcpHandler(()=>createServer(env),{allowedHostnames:[new URL(env.MCP_RESOURCE).hostname]})(request,env,ctx);
+   const copy=request.method==='POST'?request.clone():null;
+   const response=await createMcpHandler(()=>createServer(env),{allowedHostnames:[new URL(env.MCP_RESOURCE).hostname]})(request,env,ctx);
+   if(copy)await traceMcp(copy,response,env);return response;
  }},defaultHandler:authHandler,authorizeEndpoint:'/authorize',tokenEndpoint:'/oauth/token',clientRegistrationEndpoint:'/oauth/register',scopesSupported:[scope],requiredScopes:[scope],resourceMetadata:{resource:env.MCP_RESOURCE},accessTokenTTL:1800,refreshTokenTTL:2592000});
- return provider.fetch(req,env,ctx);
+ const copy=path==='/oauth/token'&&req.method==='POST'?req.clone():null;
+ const response=await provider.fetch(req,env,ctx);
+ if(copy)await traceToken(copy,response,env);return response;
 }};

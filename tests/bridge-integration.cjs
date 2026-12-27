@@ -37,6 +37,12 @@ const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test
   const code=callback.searchParams.get('code');assert.ok(code);
   const token=await read(await req('/oauth/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'authorization_code',client_id:registered.client_id,code,redirect_uri:'https://oauth-redirect.googleusercontent.com/r/local-integration-test',code_verifier:verifier,resource:origin+'/mcp'})}),200);
   assert.ok(token.access_token);
+  const statusForm=key=>({method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',Origin:origin},body:new URLSearchParams({key})});
+  assert.equal((await req('/connection-status',statusForm('wrong'))).status,401);
+  const status=await read(await req('/connection-status',statusForm(dashboard)),200);
+  assert.equal(status.oauthGrants.exchanged,1);
+  assert.equal(status.tokenExchanges[0].token_status,200);
+  for(const secret of [code,owner,dashboard,token.access_token])assert.ok(!JSON.stringify(status).includes(secret));
   const mcpHeaders={Host:new URL(origin).host,Authorization:'Bearer '+token.access_token,Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-06-18'};
   const rpc=async(method,params,id=1)=>{
    const r=await post('/mcp',{jsonrpc:'2.0',id,method,params},mcpHeaders);const body=await r.text();assert.equal(r.status,200,body);
@@ -45,6 +51,7 @@ const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test
   const hello=await rpc('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'test',version:'1'}});
   assert.ok(hello.serverInfo);
   const list=await rpc('tools/list',{});assert.equal(list.tools.length,5);
+  const activity=await read(await req('/connection-status',statusForm(dashboard)),200);assert.ok(activity.mcpActivity.some(x=>x.method==='tools/list'&&x.http_status===200));
   const added=await rpc('tools/call',{name:'add_card',arguments:{room:'sp_fiction',kind:'note',title:'Local test note',note:'*Italics*'}});assert.ok(!added.isError,JSON.stringify(added));
   const card=JSON.parse(added.content[0].text);
   const got=await rpc('tools/call',{name:'get_card',arguments:{id:card.id}});assert.equal(JSON.parse(got.content[0].text).note,'*Italics*');
