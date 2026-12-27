@@ -185,7 +185,7 @@ const authHandler={async fetch(req,env){
    try{const approved=await oauth.approveConsent(req,handle,{scope:[scope]});request=approved.request;responseHeaders=approved.headers}
    catch(e){if(e?.description!=='This authorization was not started in this browser; start again')throw e}
    if(!callbackProvider(request.redirectUri)||request.responseType!=='code'||request.codeChallengeMethod!=='S256'||!request.codeChallenge)return result({error:'Invalid OAuth authorization request.'},400);
-   stage='issue-code';const {redirectTo}=await oauth.completeAuthorization({request,userId:'owner',metadata:{},scope:[scope],props:{userId:'owner',epoch:await epoch(env)}});
+   stage='issue-code';const {redirectTo}=await oauth.completeAuthorization({request,userId:'owner',metadata:{},scope:[scope],props:{userId:'owner',epoch:await epoch(env),platform:callbackProvider(request.redirectUri)}});
    stage='record-code-receipt';await saveConsentReceipt(env,claim,redirectTo);await traceIssue(env,redirectTo);
    return continuePage(redirectTo,responseHeaders);
   }
@@ -211,7 +211,7 @@ const str=(n)=>z.string().max(n), title=z.string().min(1).max(500);
 const summary=i=>({id:i.id,room:i.room,kind:i.kind,title:i.title,url:i.url,tags:i.tags,favorite:i.favorite,updatedAt:i.updatedAt});
 const payload=x=>({content:[{type:'text',text:JSON.stringify(x)}]});
 const tool=fn=>async args=>{try{return payload(await fn(args??{}))}catch(e){return {...payload({error:e instanceof InputError?e.message:'Vault operation failed. Try again later.'}),isError:true}}};
-function createServer(env){
+function createServer(env,platform){
  const s=new McpServer({name:'Dixie Flatline',version:'0.2.0'});
  s.registerTool('list_spaces',{description:'List the private vault spaces and their IDs.',annotations:{readOnlyHint:true}},tool(async()=> (await read(env.DB)).state.rooms));
  s.registerTool('list_cards',{description:'List saved cards and notes, optionally search by title or tag. Returns metadata, not note contents.',inputSchema:z.object({room:str(100).optional(),query:str(300).optional(),limit:z.number().int().min(1).max(100).optional(),offset:z.number().int().min(0).optional()}),annotations:{readOnlyHint:true}},tool(async({room,query,limit=50,offset=0})=>{
@@ -221,7 +221,7 @@ function createServer(env){
  s.registerTool('get_card',{description:'Read one specific saved card or note by ID, including the private note text.',inputSchema:z.object({id:str(100)}),annotations:{readOnlyHint:true}},tool(async({id})=>{const i=(await read(env.DB)).state.items.find(x=>x.id===id);if(!i)throw new InputError('Card or note not found.');return i}));
  s.registerTool('add_card',{description:'Add a link, Gemini chat, project, or Markdown note that the owner explicitly requests. Use list_spaces to obtain the room ID. For chat/project/link provide the actual URL; do not invent one.',inputSchema:z.object({room:str(100),kind:z.enum(['chat','project','link','note']),title,url:str(4096).optional(),note:str(200000).optional(),tags:z.array(str(300)).max(200).optional(),favorite:z.boolean().optional()}),annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false}},tool(input=>mutate(env.DB,state=>addItem(state,input))));
  s.registerTool('update_card',{description:'Update only specified fields on a card or note by ID, as requested by the owner. Omitted fields remain unchanged.',inputSchema:z.object({id:str(100),room:str(100).optional(),title:title.optional(),url:str(4096).optional(),note:str(200000).optional(),tags:z.array(str(300)).max(200).optional(),favorite:z.boolean().optional()}),annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:true}},tool(({id,...patch})=>mutate(env.DB,state=>updateItem(state,id,patch))));
- s.registerTool('send_transmission',{description:'Send an owner-requested ping, status update, or message to Ghost Deck, not the Deep Signal notebook. Sender and project labels are self-reported. Keep messages brief; never include credentials or account details. Include private project content only when the owner explicitly requests it.',inputSchema:z.object({sender:z.string().trim().min(1).max(60),project:z.string().trim().max(100).optional(),title:z.string().trim().min(1).max(120),message:z.string().trim().min(1).max(1000),kind:z.enum(['ping','message','progress']).optional()}),annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false}},tool(input=>sendTransmission(env.DB,input)));
+ s.registerTool('send_transmission',{description:'Send an owner-requested ping, status update, or message to Ghost Deck, not the Deep Signal notebook. Dixie stamps the authorized platform; optional callsign and project are self-reported. A decision message asks the owner to review, not permission to act. Keep messages brief; never include credentials or account details. Include private project content only when the owner explicitly requests it.',inputSchema:z.object({sender:z.string().trim().min(1).max(60).optional(),callsign:z.string().trim().min(1).max(60).optional(),project:z.string().trim().max(100).optional(),title:z.string().trim().min(1).max(120),message:z.string().trim().min(1).max(1000),kind:z.enum(['ping','message','progress','decision']).optional()}),annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false}},tool(input=>{if(!['Claude','Gemini'].includes(platform))throw new InputError('Reconnect Dixie once to verify your platform before sending.');return sendTransmission(env.DB,input,platform)}));
  s.registerTool('list_transmissions',{description:'Read recent Ghost Deck transmissions. This is a separate inbox, not the Deep Signal notebook.',inputSchema:z.object({limit:z.number().int().min(1).max(50).optional()}),annotations:{readOnlyHint:true}},tool(({limit})=>listTransmissions(env.DB,limit)));
  return s;
 }
@@ -252,7 +252,7 @@ async function relay(req,env){
 }
 // Server-to-server bridge for the personal ChatGPT-hosted Ghost Link plugin.
 // Its credential cannot authorize OAuth, access notebook state, or unlock the browser relay.
-const chatgptInput=z.object({project:z.string().trim().max(100).optional(),title:z.string().trim().min(1).max(120),message:z.string().trim().min(1).max(1000),kind:z.enum(['ping','message','progress']).optional()}).strict();
+const chatgptInput=z.object({callsign:z.string().trim().min(1).max(60).optional(),project:z.string().trim().max(100).optional(),title:z.string().trim().min(1).max(120),message:z.string().trim().min(1).max(1000),kind:z.enum(['ping','message','progress','decision']).optional()}).strict();
 async function chatgptRelay(req,env){
  if(req.method!=='GET'&&req.method!=='POST')return result({error:'Method not allowed'},405);
  const key=env.DIXIE_CHATGPT_KEY;
@@ -268,7 +268,7 @@ async function chatgptRelay(req,env){
   if(new TextEncoder().encode(body).length>8192)return result({error:'Request too large'},413);
   const parsed=chatgptInput.safeParse(JSON.parse(body));
   if(!parsed.success)return result({error:'Invalid transmission'},400);
-  return result(await sendTransmission(env.DB,{...parsed.data,sender:'ChatGPT'}),201);
+  return result(await sendTransmission(env.DB,parsed.data,'ChatGPT'),201);
  }catch(e){return result({error:e instanceof SyntaxError?'Invalid transmission':'Ghost Link inbox unavailable'},e instanceof SyntaxError?400:503)}
 }
 export default {async fetch(req,env={},ctx){
@@ -287,7 +287,7 @@ export default {async fetch(req,env={},ctx){
    if(new URL(request.url).pathname!=='/mcp')return result({error:'Not found'},404);
    if(ctx.props?.userId!=='owner'||!await same(ctx.props?.epoch,await epoch(env)))return result({error:'Authorization expired; reconnect your AI client.'},401);
    const copy=request.method==='POST'?request.clone():null;
-   const response=await createMcpHandler(()=>createServer(env),{allowedHostnames:[new URL(env.MCP_RESOURCE).hostname]})(request,env,ctx);
+   const response=await createMcpHandler(()=>createServer(env,ctx.props?.platform),{allowedHostnames:[new URL(env.MCP_RESOURCE).hostname]})(request,env,ctx);
    if(copy)await traceMcp(copy,response,env);return response;
  }},defaultHandler:authHandler,authorizeEndpoint:'/authorize',tokenEndpoint:'/oauth/token',clientRegistrationEndpoint:'/oauth/register',scopesSupported:[scope],requiredScopes:[scope],resourceMetadata:{resource:env.MCP_RESOURCE},accessTokenTTL:1800,refreshTokenTTL:2592000});
  const copy=path==='/oauth/token'&&req.method==='POST'?req.clone():null;

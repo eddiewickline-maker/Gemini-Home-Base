@@ -92,11 +92,11 @@ const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test
   assert.equal((await req('/api/state',{headers:relayHeaders})).status,401);
   assert.equal((await req('/api/transmissions',{method:'PUT',headers:relayHeaders})).status,405);
   assert.equal((await read(await req('/api/transmissions',{headers:relayHeaders}),200)).items.length,0);
-  const transmission=await post('/mcp',{jsonrpc:'2.0',method:'tools/call',id:3,params:{name:'send_transmission',arguments:{sender:'Claude',project:'Ghost Deck',title:'First ping',message:'Signal received.',kind:'ping'}}},claudeHeaders);
+  const transmission=await post('/mcp',{jsonrpc:'2.0',method:'tools/call',id:3,params:{name:'send_transmission',arguments:{sender:'ChatGPT',callsign:'Night Watch',project:'Ghost Deck',title:'First ping',message:'Signal received.',kind:'ping'}}},claudeHeaders);
   assert.equal(transmission.status,200);
   const transmissionBody=await transmission.text();const transmissionJson=JSON.parse(transmissionBody.startsWith('{')?transmissionBody:transmissionBody.split('\n').find(x=>x.startsWith('data: ')).slice(6));assert.ok(!transmissionJson.result.isError);
   const inbox=await read(await req('/api/transmissions',{headers:relayHeaders}),200);
-  assert.equal(inbox.items.length,1);assert.equal(inbox.items[0].message,'Signal received.');assert.equal(inbox.items[0].sender,'Claude');
+  assert.equal(inbox.items.length,1);assert.equal(inbox.items[0].message,'Signal received.');assert.equal(inbox.items[0].sender,'Claude');assert.equal(inbox.items[0].platform,'Claude');assert.equal(inbox.items[0].callsign,'Night Watch');
   const aiInbox=await rpc('tools/call',{name:'list_transmissions',arguments:{limit:1}});assert.equal(JSON.parse(aiInbox.content[0].text).items[0].id,inbox.items[0].id);
   const vaultAfterPing=await read(await req('/api/state',{headers:apiHeaders}),200);assert.deepEqual(vaultAfterPing,final);
   // Ghost Link service credential is independent of browser, vault and owner keys.
@@ -108,14 +108,16 @@ const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test
   assert.equal((await req('/api/transmissions',{headers:{...cgHeaders,Origin:dash}})).status,401);
   assert.equal((await req(cgPath+'?limit=0',{headers:cgHeaders})).status,400);
   const chatgptInbox=await read(await req(cgPath+'?limit=1',{headers:cgHeaders}),200);assert.equal(chatgptInbox.items[0].sender,'Claude');
-  const reply={project:'Ghost Deck',title:'Reply',message:'We read you, Claude.',kind:'ping'};
+  const reply={callsign:'Dixie',project:'Ghost Deck',title:'Reply',message:'We read you, Claude.',kind:'decision'};
   assert.equal((await post(cgPath,{...reply,sender:'Claude'},cgHeaders)).status,400);
   assert.equal((await post(cgPath,{...reply,message:'x'.repeat(1001)},cgHeaders)).status,400);
-  const cgSent=await read(await post(cgPath,reply,cgHeaders),201);assert.equal(cgSent.sender,'ChatGPT');assert.equal(cgSent.title,'Reply');
+  const cgSent=await read(await post(cgPath,reply,cgHeaders),201);assert.equal(cgSent.sender,'ChatGPT');assert.equal(cgSent.title,'Reply');assert.equal(cgSent.platform,'ChatGPT');assert.equal(cgSent.callsign,'Dixie');assert.equal(cgSent.kind,'decision');
   const relayAfterReply=await read(await req('/api/transmissions',{headers:relayHeaders}),200);assert.ok(relayAfterReply.items.some(x=>x.id===cgSent.id));
   const claudeRead=await post('/mcp',{jsonrpc:'2.0',method:'tools/call',id:4,params:{name:'list_transmissions',arguments:{limit:50}}},claudeHeaders);
   const crBody=await claudeRead.text();assert.equal(claudeRead.status,200,crBody);const crJson=JSON.parse(crBody.startsWith('{')?crBody:crBody.split('\n').find(x=>x.startsWith('data: ')).slice(6));assert.ok(JSON.parse(crJson.result.content[0].text).items.some(x=>x.id===cgSent.id));
   assert.deepEqual(await read(await req('/api/state',{headers:apiHeaders}),200),final);
+  const db=await mf.getD1Database('DB');await db.prepare('INSERT INTO dixie_transmissions (id,sender,project,title,message,kind,createdAt) VALUES (?,?,?,?,?,?,?)').bind('legacy-test','Claude','','Old ping','Legacy','ping',1).run();
+  const legacy=(await read(await req(cgPath,{headers:cgHeaders}),200)).items.find(x=>x.id==='legacy-test');assert.equal(legacy.platform,null);assert.equal(legacy.callsign,null);assert.equal(legacy.sender,'Claude');
   console.log('PASS: Ghost Link authorized reply and Claude read-back,  Ghost Deck relay isolation,  Gemini and Claude OAuth PKCE registration and consent, unauthorized rejection, authenticated MCP, vault persistence, revision conflict and shared dashboard state.');
  }finally{await mf.dispose()}
 })().catch(e=>{console.error(e);process.exitCode=1});
