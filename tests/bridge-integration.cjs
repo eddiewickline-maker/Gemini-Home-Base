@@ -62,6 +62,29 @@ const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test
   snapshot.state.items[0].title='Edited on dashboard';assert.equal((await put(1,snapshot.state)).status,200);
   const edit=await rpc('tools/call',{name:'update_card',arguments:{id:card.id,note:'**Changed**'}});assert.ok(!edit.isError);
   const final=await read(await req('/api/state',{headers:apiHeaders}),200);assert.equal(final.state.items[0].title,'Edited on dashboard');assert.equal(final.state.items[0].note,'**Changed**');
-  console.log('PASS: OAuth PKCE registration and consent, unauthorized rejection, authenticated MCP, vault persistence, revision conflict and shared dashboard state.');
+  // Exercise Claude's own independent DCR -> PKCE -> owner consent -> token flow.
+  const claudeRedirect='https://claude.ai/api/mcp/auth_callback';
+  const registerCallback=async redirect=>read(await post('/oauth/register',{client_name:'Claude local integration',redirect_uris:[redirect],token_endpoint_auth_method:'none',grant_types:['authorization_code','refresh_token'],response_types:['code']}),201);
+  const claude=await registerCallback(claudeRedirect);
+  const claudeQuery=new URLSearchParams(query);claudeQuery.set('client_id',claude.client_id);claudeQuery.set('redirect_uri',claudeRedirect);claudeQuery.set('state','claude-state');
+  const badPkce=new URLSearchParams(claudeQuery);badPkce.set('code_challenge_method','plain');
+  assert.equal((await req('/authorize?'+badPkce)).status,400);
+  const missingPkce=new URLSearchParams(claudeQuery);missingPkce.delete('code_challenge');missingPkce.delete('code_challenge_method');
+  assert.equal((await req('/authorize?'+missingPkce)).status,400);
+  const claudeAuth=await req('/authorize?'+claudeQuery);const claudeHtml=await claudeAuth.text();assert.equal(claudeAuth.status,200,claudeHtml);assert.match(claudeHtml,/Verified Claude redirect destination/);
+  const claudeHandle=claudeHtml.match(/name="handle" value="([^"]+)"/)[1];
+  const claudeCookie=claudeAuth.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ');
+  assert.equal((await req('/authorize',form('wrong-key',origin,claudeCookie,'same-origin',claudeHandle))).status,403);
+  const claudeConsent=await req('/authorize',form(owner,'null','','same-origin',claudeHandle));const claudeHandoff=await claudeConsent.text();assert.equal(claudeConsent.status,200,claudeHandoff);assert.match(claudeHandoff,/Continue to Claude/);
+  const claudeDest=new URL(claudeHandoff.match(/id="continue-claude" href="([^"]+)"/)[1].replace(/&amp;/g,'&'));
+  assert.equal(claudeDest.origin+claudeDest.pathname,claudeRedirect);assert.equal(claudeDest.searchParams.get('state'),'claude-state');
+  const claudeCode=claudeDest.searchParams.get('code');assert.ok(claudeCode);
+  const claudeToken=await read(await req('/oauth/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'authorization_code',client_id:claude.client_id,code:claudeCode,redirect_uri:claudeRedirect,code_verifier:verifier,resource:origin+'/mcp'})}),200);
+  assert.ok(claudeToken.access_token);
+  const claudeHeaders={...mcpHeaders,Authorization:'Bearer '+claudeToken.access_token};
+  const claudeHello=await post('/mcp',{jsonrpc:'2.0',method:'initialize',id:1,params:{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'claude-test',version:'1'}}},claudeHeaders);assert.equal(claudeHello.status,200);await claudeHello.text();
+  const claudeList=await post('/mcp',{jsonrpc:'2.0',method:'tools/list',id:2,params:{}},claudeHeaders);assert.equal(claudeList.status,200);
+  const claudeListBody=await claudeList.text();const claudeListJson=JSON.parse(claudeListBody.startsWith('{')?claudeListBody:claudeListBody.split('\n').find(x=>x.startsWith('data: ')).slice(6));assert.equal(claudeListJson.result.tools.length,5);
+  console.log('PASS: Gemini and Claude OAuth PKCE registration and consent, unauthorized rejection, authenticated MCP, vault persistence, revision conflict and shared dashboard state.');
  }finally{await mf.dispose()}
 })().catch(e=>{console.error(e);process.exitCode=1});
