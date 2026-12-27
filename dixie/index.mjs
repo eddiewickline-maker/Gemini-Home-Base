@@ -22,18 +22,18 @@ const hex=bytes=>Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');
 const enc=new TextEncoder(),dec=new TextDecoder();
 const b64=bytes=>btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 const unb64=value=>Uint8Array.from(atob(value.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
-async function consentKey(env){return crypto.subtle.importKey('raw',await hash('dixie-mobile-consent-v4:'+env.DIXIE_OWNER_KEY),'AES-GCM',false,['encrypt','decrypt'])}
+async function consentKey(env){return crypto.subtle.importKey('raw',await hash('dixie-mobile-consent-v5:'+env.DIXIE_OWNER_KEY),'AES-GCM',false,['encrypt','decrypt'])}
 async function createMobileConsent(env,handle,request){
  // Seal the full verified authorization request into one form field; no database
  // read-after-write or second hidden field is required to open it.
  const iv=crypto.getRandomValues(new Uint8Array(12)),id=hex(crypto.getRandomValues(new Uint8Array(32)));
  const sealed=await crypto.subtle.encrypt({name:'AES-GCM',iv},await consentKey(env),enc.encode(JSON.stringify({handle,request,id,expires:Date.now()+600000})));
- return 'v4.'+b64(iv)+'.'+b64(new Uint8Array(sealed));
+ return 'v5.'+b64(iv)+'.'+b64(new Uint8Array(sealed));
 }
 async function openMobileConsent(env,token){
  if(!token)return {reason:'form-field-missing'};
- if(!token.startsWith('v4.'))return {reason:'stale-form-version'};
- if(token.length>15000||!/^v4\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token))return {reason:'malformed-form-token'};
+ if(!token.startsWith('v5.'))return {reason:'stale-form-version'};
+ if(token.length>15000||!/^v5\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token))return {reason:'malformed-form-token'};
  let data;
  try{const [,iv,sealed]=token.split('.');const decoded=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(iv)},await consentKey(env),unb64(sealed));data=JSON.parse(dec.decode(decoded))}catch{return {reason:'form-token-verification-failed'}}
  if(!/^[a-f0-9]{64}$/.test(data.id)||!data.request||!data.handle||!Number.isFinite(data.expires))return {reason:'form-token-invalid'};
@@ -41,21 +41,49 @@ async function openMobileConsent(env,token){
  return {data};
 }
 async function claimMobileConsent(db,data){
- // D1 enforces one-time use globally and atomically, independent of the browser.
- await db.prepare('CREATE TABLE IF NOT EXISTS dixie_used_consents (id TEXT PRIMARY KEY, expires INTEGER NOT NULL)').run();
- await db.prepare('DELETE FROM dixie_used_consents WHERE expires < ?').bind(Date.now()).run();
- const inserted=await db.prepare('INSERT OR IGNORE INTO dixie_used_consents (id,expires) VALUES (?,?)').bind(data.id,data.expires).run();
- return inserted.meta.changes===1;
+ // The database is authoritative, not the driver-specific changes counter.
+ // Unique ID plus a random claimant prevents concurrent requests issuing two grants.
+ const session=db.withSession('first-primary');
+ const claimant=hex(crypto.getRandomValues(new Uint8Array(16)));
+ await session.prepare('CREATE TABLE IF NOT EXISTS dixie_consent_receipts (id TEXT PRIMARY KEY, claimant TEXT NOT NULL, expires INTEGER NOT NULL, status TEXT NOT NULL, receipt TEXT, completed INTEGER, failure TEXT)').run();
+ await session.prepare('DELETE FROM dixie_consent_receipts WHERE expires < ?').bind(Date.now()).run();
+ await session.prepare("INSERT OR IGNORE INTO dixie_consent_receipts (id,claimant,expires,status) VALUES (?,?,?,'pending')").bind(data.id,claimant,data.expires).run();
+ const row=await session.prepare('SELECT claimant,status,receipt,completed,failure FROM dixie_consent_receipts WHERE id=?').bind(data.id).first();
+ if(!row)return {reason:'claim-record-unavailable'};
+ return {db:session,id:data.id,claimant,owned:row.claimant===claimant,row};
+}
+async function saveConsentReceipt(env,claim,redirectTo){
+ const iv=crypto.getRandomValues(new Uint8Array(12));
+ const sealed=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(claim.id)},await consentKey(env),enc.encode(redirectTo));
+ await claim.db.prepare("UPDATE dixie_consent_receipts SET status='issued',receipt=?,completed=? WHERE id=? AND claimant=? AND status='pending'").bind(b64(iv)+'.'+b64(new Uint8Array(sealed)),Date.now(),claim.id,claim.claimant).run();
+}
+async function retryConsent(env,claim){
+ let row=claim.row;
+ // A browser may make a second request while the first grant is still being issued.
+ // A duplicate can return only the identical PKCE-bound, one-time code, never a new grant.
+ if(row.status==='pending'){
+  for(let n=0;n<4&&row.status==='pending';n++){
+   await new Promise(r=>setTimeout(r,350));
+   row=await claim.db.prepare('SELECT status,receipt,completed,failure FROM dixie_consent_receipts WHERE id=?').bind(claim.id).first()||row;
+  }
+ }
+ if(row.status==='failed')return result({error:'Original authorization failed. Restart from Gemini.',stage:'claim-form-proof',reason:row.failure||'original-attempt-failed'},400);
+ if(row.status==='issued'&&row.receipt&&Date.now()-row.completed<=45000){
+  try{const [iv,sealed]=row.receipt.split('.');const redirectTo=dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(iv),additionalData:enc.encode(claim.id)},await consentKey(env),unb64(sealed)));
+   if(googleRedirect(redirectTo))return new Response(null,{status:303,headers:{Location:redirectTo,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
+  }catch{}
+ }
+ return result({error:'Authorization was already submitted. Return to Gemini to check the connection, or start a new connection.',stage:'claim-form-proof',reason:row.status==='pending'?'original-attempt-pending':'already-submitted'},400);
 }
 function page(details,token){
- return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dixie Flatline // authorize</title><style>body{font:16px system-ui;margin:32px auto;max-width:480px;padding:16px;background:#111815;color:#e5e8dc}h1{color:#d4ee79}input,button{font:inherit;padding:12px;box-sizing:border-box}input{width:100%;background:#202c26;color:white;border:1px solid #87998b}button{margin:12px 6px 0 0}p{overflow-wrap:anywhere}small{color:#aab8a8}</style><h1>Dixie Flatline</h1><p><small>Mobile consent · build 4</small></p><p>Authorize <strong>'+escape(details.clientName)+'</strong> to read, add and update private vault cards and notes.</p><p>Redirect destination: <strong>'+escape(details.redirectHost)+'</strong></p>'+ (details.clientDomain?'<p>Client domain: '+escape(details.clientDomain)+'</p>':'<p><small>Client name is self-reported. Verify the destination before approving.</small></p>')+(details.redirectIsLoopback?'<p>Warning: a local program may receive this connection.</p>':'')+'<form method="post" action="/authorize"><input type="hidden" name="handle" value="'+escape(token)+'"><label for="key">Owner key</label><input id="key" type="password" name="key" autocomplete="current-password"><button name="decision" value="approve">Authorize</button><button name="decision" value="deny" formnovalidate>Cancel</button></form></html>';
+ return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dixie Flatline // authorize</title><style>body{font:16px system-ui;margin:32px auto;max-width:480px;padding:16px;background:#111815;color:#e5e8dc}h1{color:#d4ee79}input,button{font:inherit;padding:12px;box-sizing:border-box}input{width:100%;background:#202c26;color:white;border:1px solid #87998b}button{margin:12px 6px 0 0}p{overflow-wrap:anywhere}small{color:#aab8a8}</style><h1>Dixie Flatline</h1><p><small>Mobile consent · build 5</small></p><p>Authorize <strong>'+escape(details.clientName)+'</strong> to read, add and update private vault cards and notes.</p><p>Redirect destination: <strong>'+escape(details.redirectHost)+'</strong></p>'+ (details.clientDomain?'<p>Client domain: '+escape(details.clientDomain)+'</p>':'<p><small>Client name is self-reported. Verify the destination before approving.</small></p>')+(details.redirectIsLoopback?'<p>Warning: a local program may receive this connection.</p>':'')+'<form method="post" action="/authorize"><input type="hidden" name="handle" value="'+escape(token)+'"><label for="key">Owner key</label><input id="key" type="password" name="key" autocomplete="current-password"><button name="decision" value="approve">Authorize</button><button name="decision" value="deny" formnovalidate>Cancel</button></form></html>';
 }
 function securedHtml(h){h.set('Content-Type','text/html; charset=utf-8');h.set('Cache-Control','no-store');h.set('X-Content-Type-Options','nosniff');h.set('Referrer-Policy','strict-origin');h.set('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://oauth-redirect.googleusercontent.com https://oauth-redirect-sandbox.googleusercontent.com https://oauth-redirect-test.googleusercontent.com; frame-ancestors 'none'; base-uri 'none'");return h}
 const authHandler={async fetch(req,env){
  const url=new URL(req.url);
  if(url.pathname!=='/authorize')return result({error:'Not found'},404);
  const oauth=env.OAUTH_PROVIDER;
- let stage='start';
+ let stage='start',claim=null;
  try{
   if(req.method==='GET'){
    stage='parse-request';const parsed=await oauth.parseAuthRequest(req);stage='describe-client';const details=await oauth.describeConsent(parsed);
@@ -79,8 +107,11 @@ const authHandler={async fetch(req,env){
    if(!opened.data)return result({error:'Consent form invalid. Restart from Gemini.',stage,reason:opened.reason},400);
    const {handle,request:saved}=opened.data;
    if(!googleRedirect(saved.redirectUri)||saved.responseType!=='code'||saved.codeChallengeMethod!=='S256'||!saved.codeChallenge)return result({error:'Invalid Gemini authorization request.'},400);
-   stage='claim-form-proof';if(!await claimMobileConsent(env.DB,opened.data))return result({error:'Consent form was already used. Restart from Gemini.',stage,reason:'form-token-reused'},400);
+   stage='claim-form-proof';claim=await claimMobileConsent(env.DB,opened.data);
+   if(claim.reason)return result({error:'The database did not confirm the authorization claim.',stage,reason:claim.reason},503);
+   if(!claim.owned){if(decision==='deny')return result({error:'Authorization cancelled.'},400);return retryConsent(env,claim)}
    if(decision==='deny'){
+    await claim.db.prepare("UPDATE dixie_consent_receipts SET status='cancelled' WHERE id=? AND claimant=?").bind(claim.id,claim.claimant).run();
     stage='deny-consent';try{const denied=await oauth.denyConsent(req,handle);return new Response(null,{status:302,headers:denied.headers})}catch{return result({error:'Authorization cancelled.'},400)}
    }
    // A fresh owner-key proof is required on every submission; there is no ambient
@@ -91,7 +122,8 @@ const authHandler={async fetch(req,env){
    catch(e){if(e?.description!=='This authorization was not started in this browser; start again')throw e}
    if(!googleRedirect(request.redirectUri)||request.responseType!=='code'||request.codeChallengeMethod!=='S256'||!request.codeChallenge)return result({error:'Invalid Gemini authorization request.'},400);
    stage='issue-code';const {redirectTo}=await oauth.completeAuthorization({request,userId:'owner',metadata:{},scope:[scope],props:{userId:'owner',epoch:await epoch(env)}});
-   responseHeaders.set('Location',redirectTo);responseHeaders.set('Cache-Control','no-store');responseHeaders.set('Referrer-Policy','no-referrer');return new Response(null,{status:302,headers:responseHeaders});
+   stage='record-code-receipt';await saveConsentReceipt(env,claim,redirectTo);
+   responseHeaders.set('Location',redirectTo);responseHeaders.set('Cache-Control','no-store');responseHeaders.set('Referrer-Policy','no-referrer');return new Response(null,{status:303,headers:responseHeaders});
   }
   return result({error:'Method not allowed'},405);
  }catch(e){
@@ -106,6 +138,7 @@ const authHandler={async fetch(req,env){
   else if(detail==='Missing transaction handle')reason='missing-handle';
   else if(detail==='Invalid redirect URI'||message.startsWith('Invalid redirect URI.'))reason='redirect-validation';
   else if(['invalid_request','invalid_scope','unauthorized_client','unsupported_response_type','invalid_target'].includes(e?.code))reason=e.code;
+  if(claim?.owned){try{await claim.db.prepare("UPDATE dixie_consent_receipts SET status='failed',failure=? WHERE id=? AND claimant=? AND status='pending'").bind(stage+':'+reason,claim.id,claim.claimant).run()}catch{}}
   const hint=reason==='browser-cookie-missing'||reason==='browser-session-mismatch'?'Start authorization in one Chrome tab, allowing cookies. Do not switch browsers or private sessions.':reason==='consent-not-found'?'Start a new authorization in Gemini and wait 60 seconds on Dixie before submitting.':'Restart authorization from Gemini.';
   return result({error:'Authorization could not complete.',stage,reason,hint},400);
  }
@@ -144,7 +177,7 @@ export default {async fetch(req,env={},ctx){
  const path=new URL(req.url).pathname;
  if(req.method==='GET'&&(path==='/'||path==='/health')){
   let database=false;try{database=!!(env.DB&&await env.DB.prepare('SELECT 1 AS ok').first())}catch{}
-  return result({service:'Dixie Flatline',build:'auth-mobile-consent-4',status:ready(env)&&database?'ready-for-authorization':'setup-required',connected:false,database,oauthStorage:!!env.OAUTH_KV,ownerKey:configuredKey(env.DIXIE_OWNER_KEY),dashboardKey:configuredKey(env.DIXIE_DASHBOARD_KEY),message:'Health does not verify a Gemini connection.'});
+  return result({service:'Dixie Flatline',build:'auth-mobile-consent-5',status:ready(env)&&database?'ready-for-authorization':'setup-required',connected:false,database,oauthStorage:!!env.OAUTH_KV,ownerKey:configuredKey(env.DIXIE_OWNER_KEY),dashboardKey:configuredKey(env.DIXIE_DASHBOARD_KEY),message:'Health does not verify a Gemini connection.'});
  }
  if(!ready(env))return result({error:'Private bridge is not configured yet.'},503);
  if(path==='/api/state')return dashboard(req,env);

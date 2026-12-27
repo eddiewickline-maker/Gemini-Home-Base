@@ -29,8 +29,8 @@ const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test
   const forgedToken=handle.slice(0,-5)+'AAAAA';
   const forged=await read(await req('/authorize',form(owner,'null','','same-origin',forgedToken)),400);assert.equal(forged.reason,'form-token-verification-failed');
   assert.equal((await req('/authorize',form('wrong-key','null'))).status,403);
-  const consent=await req('/authorize',form(owner,'null',''));assert.equal(consent.status,302,await consent.clone().text());
-  const reused=await read(await req('/authorize',form(owner,false)),400);assert.equal(reused.reason,'form-token-reused');
+  const consent=await req('/authorize',form(owner,'null',''));assert.equal(consent.status,303,await consent.clone().text());
+  const reused=await req('/authorize',form(owner,false));assert.equal(reused.status,303);assert.equal(reused.headers.get('Location'),consent.headers.get('Location'));
   const callback=new URL(consent.headers.get('Location'));assert.equal(callback.searchParams.get('state'),'teststate');
   const code=callback.searchParams.get('code');assert.ok(code);
   const token=await read(await req('/oauth/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'authorization_code',client_id:registered.client_id,code,redirect_uri:'https://oauth-redirect.googleusercontent.com/r/local-integration-test',code_verifier:verifier,resource:origin+'/mcp'})}),200);
