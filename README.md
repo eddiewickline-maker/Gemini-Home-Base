@@ -12,3 +12,5 @@ To apply this patch, copy the included files into the repository root without de
 
 Test: `node --test tests/home-base.test.cjs`.
 
+
+The notebook-space update adds Writing notes, House projects, Work notes, RX and diet, and Game Art to existing collections once, without renaming or deleting any older spaces or entries. Add notebook addresses as Project / workspace links. The spaces sync through the existing authorized Dixie sync flow; no vault or OAuth settings are changed.

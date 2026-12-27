@@ -22,7 +22,7 @@ test('migration preserves actual legacy data, notes, metadata and leaves origina
 test('new Gemini chat, bookmarks, generic project URLs and invalid URLs',()=>{let b=boot();const {get,run}=b;for(let [kind,url] of [['chat','https://gemini.google.com/app/abc'],['project','https://example.com/workspace'],['link','https://example.com/resource']]){run('openItem(null,'+JSON.stringify(kind)+')');get('titleField').value=kind;get('urlField').value=url;get('itemForm').handlers.submit({preventDefault(){}});assert.equal(run('state.items[0].kind'),kind);assert.equal(run('state.items[0].url'),url)}run("openItem(null,'link')");get('titleField').value='bad';get('urlField').value='javascript:alert(1)';get('itemForm').handlers.submit({preventDefault(){}});assert.equal(run('state.items.length'),3);assert.match(get('itemError').textContent,/valid HTTP/);});
 test('notebook formats and previews selections and round-trips Markdown',async()=>{const b=boot(),{get,run,all}=b;get('openNotebook').onclick();assert.equal(run('view'),null);run("openItem(null,'note')");assert.equal(get('noteToolbar').hidden,false);get('titleField').value='Chapter idea';let f=get('noteField');f.value='A quiet thought.\n\nSecond paragraph.';f.setSelectionRange(2,7);get('formatItalic').onclick();assert.equal(f.value,'A *quiet* thought.\n\nSecond paragraph.');get('togglePreview').onclick();assert.ok(all(get('notePreview'),n=>n.tag==='em'&&n.textContent==='quiet').length);await get('copyMarkdown').onclick();assert.equal(run('copied'),f.value);get('itemForm').handlers.submit({preventDefault(){}});let saved=JSON.parse(b.storage.get(KEY));assert.equal(saved.items[0].format,'markdown');assert.equal(saved.items[0].note,f.value);assert.equal(boot({[KEY]:saved}).run('state.items[0].format'),'markdown');});
 test('preview only constructs text nodes, not executable markup',()=>{const b=boot();b.run('renderMarkdown(document.getElementById("notePreview"),"<img src=x onerror=alert(1)>\\n\\n***both***")');assert.equal(b.all(b.get('notePreview'),n=>n.tag==='img').length,0);assert.ok(b.all(b.get('notePreview'),n=>n.textContent==='<img src=x onerror=alert(1)>').length);assert.ok(b.all(b.get('notePreview'),n=>n.tag==='br').length);});
-test('backup merge preserves existing and changed incoming items without collisions',()=>{let b=boot({[OLD]:legacy});let original=json(b,'state'), incoming=structuredClone(original);incoming.items[0].note='Different content';let merged=json(b,'mergeBackup(state,'+JSON.stringify(incoming)+')');assert.equal(merged.rooms.length,1);assert.equal(merged.items.length,3);assert.equal(merged.items[0].note,'Private notes');assert.ok(merged.items.some(i=>i.note==='Different content'));assert.equal(new Set(merged.items.map(i=>i.id)).size,3);});
+test('backup merge preserves existing and changed incoming items without collisions',()=>{let b=boot({[OLD]:legacy});let original=json(b,'state'), incoming=structuredClone(original);incoming.items[0].note='Different content';let merged=json(b,'mergeBackup(state,'+JSON.stringify(incoming)+')');assert.equal(merged.rooms.length,original.rooms.length);assert.equal(merged.items.length,3);assert.equal(merged.items[0].note,'Private notes');assert.ok(merged.items.some(i=>i.note==='Different content'));assert.equal(new Set(merged.items.map(i=>i.id)).size,3);});
 test('corrupt existing data cannot be silently overwritten',()=>{let b=boot({[OLD]:{version:1,spaces:[],items:[]}});assert.equal(b.run('storageError'),true);assert.equal(b.run("change(s=>s.rooms.push({id:'new',name:'New',icon:'✦'}))"),false);assert.equal(b.storage.has(KEY),false);});
 
 
@@ -37,4 +37,28 @@ test('Dixie sync merges first upload, pulls remote changes, and pauses on overla
  b.run("change(s=>s.items[0].title='Phone edit')");remote.state.items[0].title='Another Gemini edit';remote.revision++;
  await b.run("syncVault(false)");assert.equal(b.run("state.items[0].title"),'Phone edit');assert.equal(remote.state.items[0].title,'Another Gemini edit');
  await b.run("syncVault(true)");assert.equal(remote.state.items.length,2);assert.equal(b.run("state.items.length"),2);
+});
+
+test('notebook spaces are added once, keeping saved data and sync metadata intact',()=>{
+ const saved={version:2,rooms:[{id:'original',name:'My existing space',icon:'✦'},{id:'same-name',name:'Writing notes',icon:'🖋'}],items:[{id:'r',room:'original',kind:'project',title:'Rook Art',url:'https://gemini.google.com/app/example',note:'keep',tags:[],favorite:true,created:1}]};
+ const key='gemini_home_base_notebook_spaces_v1',meta='gemini_dixie_sync_meta_v1';
+ const b=boot({[KEY]:saved,[meta]:{revision:7,hash:'old-hash'}});
+ assert.deepEqual(json(b,'state.items'),saved.items);
+ assert.deepEqual(json(b,'state.rooms.slice(0,2)'),saved.rooms);
+ assert.deepEqual(json(b,'state.rooms.map(r=>r.name)'),['My existing space','Writing notes','House projects','Work notes','RX and diet','Game Art']);
+ assert.equal(b.storage.get(key),'true');
+ assert.deepEqual(JSON.parse(b.storage.get(meta)),{revision:7,hash:'old-hash'});
+ b.run("change(s=>{s.rooms=s.rooms.filter(r=>r.name!=='Game Art')})");
+ const reloaded=boot({[KEY]:JSON.parse(b.storage.get(KEY)),[key]:true});
+ assert.ok(!json(reloaded,'state.rooms').some(r=>r.name==='Game Art'));
+ assert.ok(json(boot(),'state.rooms').some(r=>r.name==='Game Art'));
+});
+test('private Notebook URLs can be saved as project workspaces without rewriting the address',()=>{
+ const b=boot();b.run("openItem(null,'project')");
+ b.get('titleField').value='Game Art notebook';
+ b.get('urlField').value='https://notebook.google.com/notebook/example';
+ b.get('roomField').value='sp_notebook_art';
+ b.get('itemForm').handlers.submit({preventDefault(){}});
+ assert.equal(b.run('state.items[0].url'),'https://notebook.google.com/notebook/example');
+ assert.equal(b.run('state.items[0].room'),'sp_notebook_art');
 });

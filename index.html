@@ -52,7 +52,24 @@ dialog{background:linear-gradient(130deg,#2a2030,#1b1724);border:1px solid #9a6f
 
 'use strict';
 const KEY='gemini_home_base_v2', LEGACY_KEY='gemini_home_base_v1', $=id=>document.getElementById(id);
-const defaults=()=>({version:2,rooms:[{id:'sp_fiction',name:'Literary Fiction',icon:'📖'},{id:'sp_gamedev',name:'2D Game Dev',icon:'🕹️'},{id:'sp_garage',name:'Garage & Repairs',icon:'🔧'},{id:'sp_electronics',name:"Kids' Electronics",icon:'⚡'},{id:'sp_vintage',name:'Vintage & Odds',icon:'🧭'}],items:[]});
+const NOTEBOOK_UPGRADE='gemini_home_base_notebook_spaces_v1';
+const NOTEBOOK_SPACES=[
+ {id:'sp_notebook_writing',name:'Writing notes',icon:'📖'},
+ {id:'sp_notebook_house',name:'House projects',icon:'🏠'},
+ {id:'sp_notebook_work',name:'Work notes',icon:'🔌'},
+ {id:'sp_notebook_rx',name:'RX and diet',icon:'💊'},
+ {id:'sp_notebook_art',name:'Game Art',icon:'🗺️'}
+];
+function addNotebookSpaces(collection){
+ const rooms=collection.rooms.slice();
+ for(const room of NOTEBOOK_SPACES){
+  if(rooms.some(r=>r.name.trim().toLowerCase()===room.name.toLowerCase()))continue;
+  if(rooms.length>=200)break;
+  rooms.push({...room,id:rooms.some(r=>r.id===room.id)?uid():room.id});
+ }
+ return rooms.length===collection.rooms.length?collection:{...collection,rooms};
+}
+const defaults=()=>addNotebookSpaces({version:2,rooms:[{id:'sp_fiction',name:'Literary Fiction',icon:'📖'},{id:'sp_gamedev',name:'2D Game Dev',icon:'🕹️'},{id:'sp_garage',name:'Garage & Repairs',icon:'🔧'},{id:'sp_electronics',name:"Kids' Electronics",icon:'⚡'},{id:'sp_vintage',name:'Vintage & Odds',icon:'🧭'}],items:[]});
 const uid=()=>crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2);
 const validUrl=s=>{try{let u=new URL(s);return ['http:','https:'].includes(u.protocol)&&!u.username&&!u.password?u.href:null}catch{return null}};
 const text=(x,max)=>typeof x==='string'&&x.length<=max;
@@ -74,10 +91,20 @@ function migrateLegacy(v){
  return {version:2,rooms,items};
 }
 let state, storageError=false, migrated=false;
-try{const saved=localStorage.getItem(KEY),legacy=localStorage.getItem(LEGACY_KEY);if(saved)state=validate(JSON.parse(saved));else if(legacy){state=validate(JSON.parse(legacy));migrated=true}else state=defaults()}catch(e){state=defaults();storageError=true}
+try{
+ const saved=localStorage.getItem(KEY),legacy=localStorage.getItem(LEGACY_KEY);
+ if(saved)state=validate(JSON.parse(saved));else if(legacy){state=validate(JSON.parse(legacy));migrated=true}else state=defaults();
+ if(localStorage.getItem(NOTEBOOK_UPGRADE)!=='true'){
+  const upgraded=addNotebookSpaces(state);
+  // Upgrade existing collections once, retaining every original space and entry.
+  // Leave legacy storage untouched until the owner saves, as before.
+  if(saved){try{if(upgraded!==state)localStorage.setItem(KEY,JSON.stringify(upgraded));localStorage.setItem(NOTEBOOK_UPGRADE,'true')}catch{/* Retry on a later save/startup. */}}
+  state=upgraded;
+ }
+}catch(e){state=defaults();storageError=true}
 let view='all', editing=null, editingRoom=null, actionId=null, dragId=null, timer, autoProjectFrom=null, noteFormat='plain', noteInitial='', previewing=false;
 function notify(msg){$('status').textContent=msg;$('status').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('status').hidden=true,5000)}
-function persist(next){try{if(storageError){notify('Existing data could not be read. Export or import a valid backup before saving.');return false}localStorage.setItem(KEY,JSON.stringify(next));state=next;render();scheduleSync();return true}catch{notify('Could not save. Your browser storage may be full or blocked.');return false}}
+function persist(next){try{if(storageError){notify('Existing data could not be read. Export or import a valid backup before saving.');return false}localStorage.setItem(KEY,JSON.stringify(next));try{localStorage.setItem(NOTEBOOK_UPGRADE,'true')}catch{}state=next;render();scheduleSync();return true}catch{notify('Could not save. Your browser storage may be full or blocked.');return false}}
 function change(fn){let next=structuredClone(state);fn(next);try{return persist(validate(next))}catch(e){notify(e.message);return false}}
 function el(tag,cls,copy){let node=document.createElement(tag);if(cls)node.className=cls;if(copy!==undefined)node.textContent=copy;return node}
 function button(copy,cls,fn,label){let b=el('button',cls,copy);b.type='button';b.addEventListener('click',fn);if(label){b.setAttribute('aria-label',label);b.title=label}return b}
