@@ -3,6 +3,7 @@ import {McpServer} from '@modelcontextprotocol/server';
 import {createMcpHandler} from 'agents/mcp/server';
 import {z} from 'zod';
 import {InputError,read,write,mutate,addItem,updateItem} from './store.mjs';
+import {callbackProvider} from './oauth-callbacks.mjs';
 
 const headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 const result=(body,status=200,extra={})=>new Response(JSON.stringify(body),{status,headers:{...headers,...extra}});
@@ -15,9 +16,6 @@ const scope='vault:access';
 const DASHBOARD_ORIGIN='https://eddiewickline-maker.github.io';
 const cors={'Access-Control-Allow-Origin':DASHBOARD_ORIGIN,'Access-Control-Allow-Methods':'GET, PUT, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type','Vary':'Origin'};
 const ready=env=>!!env.DB&&!!env.OAUTH_KV&&configuredKey(env.DIXIE_OWNER_KEY);
-// Gemini-only redirect allowlist published by Google Connected Apps.
-const googleHosts=new Set(['oauth-redirect.googleusercontent.com','oauth-redirect-sandbox.googleusercontent.com','oauth-redirect-test.googleusercontent.com']);
-function googleRedirect(value){try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&googleHosts.has(u.hostname)&&/^\/(r|a)\/.+/.test(u.pathname)&&!u.hash}catch{return false}}
 const hex=bytes=>Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');
 const enc=new TextEncoder(),dec=new TextDecoder();
 const b64=bytes=>btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
@@ -112,7 +110,7 @@ async function connectionStatus(req,env){
  try{consent=await db.prepare('SELECT status,completed FROM dixie_consent_receipts ORDER BY expires DESC LIMIT 1').first()}catch{}
  try{tokenExchanges=(await db.prepare('SELECT issued_at,token_at,token_status,token_error FROM dixie_connection_trace ORDER BY issued_at DESC LIMIT 5').all()).results}catch{}
  try{mcpActivity=(await db.prepare('SELECT method,last_at,http_status,calls FROM dixie_mcp_trace ORDER BY last_at DESC').all()).results}catch{}
- return result({build:'auth-diagnostics-7',latestConsent:consent,oauthGrants:grants,tokenExchanges,mcpActivity,note:'Grant counts include earlier attempts; HTTP success does not by itself prove Gemini saved the app. Detailed tracing starts with build 7.'});
+ return result({build:'auth-diagnostics-7',latestConsent:consent,oauthGrants:grants,tokenExchanges,mcpActivity,note:'Grant counts include earlier attempts; HTTP success does not by itself prove the AI client saved the app. Detailed tracing starts with build 7.'});
 }
 async function retryConsent(env,claim){
  let row=claim.row;
@@ -124,23 +122,24 @@ async function retryConsent(env,claim){
    row=await claim.db.prepare('SELECT status,receipt,completed,failure FROM dixie_consent_receipts WHERE id=?').bind(claim.id).first()||row;
   }
  }
- if(row.status==='failed')return result({error:'Original authorization failed. Restart from Gemini.',stage:'claim-form-proof',reason:row.failure||'original-attempt-failed'},400);
+ if(row.status==='failed')return result({error:'Original authorization failed. Restart from your AI client.',stage:'claim-form-proof',reason:row.failure||'original-attempt-failed'},400);
  if(row.status==='issued'&&row.receipt&&Date.now()-row.completed<=120000){
   try{const [iv,sealed]=row.receipt.split('.');const redirectTo=dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(iv),additionalData:enc.encode(claim.id)},await consentKey(env),unb64(sealed)));
-   if(googleRedirect(redirectTo))return continuePage(redirectTo);
+   if(callbackProvider(redirectTo,true))return continuePage(redirectTo);
   }catch{}
  }
- return result({error:'Authorization was already submitted. Return to Gemini to check the connection, or start a new connection.',stage:'claim-form-proof',reason:row.status==='pending'?'original-attempt-pending':row.status==='issued'?'code-issued-handoff-window-ended':row.status==='cancelled'?'consent-cancelled':'claim-status-unexpected'},400);
+ return result({error:'Authorization was already submitted. Return to your AI client to check the connection, or start a new connection.',stage:'claim-form-proof',reason:row.status==='pending'?'original-attempt-pending':row.status==='issued'?'code-issued-handoff-window-ended':row.status==='cancelled'?'consent-cancelled':'claim-status-unexpected'},400);
 }
-function page(details,token){
- return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dixie Flatline // authorize</title><style>body{font:16px system-ui;margin:32px auto;max-width:480px;padding:16px;background:#111815;color:#e5e8dc}h1{color:#d4ee79}input,button{font:inherit;padding:12px;box-sizing:border-box}input{width:100%;background:#202c26;color:white;border:1px solid #87998b}button{margin:12px 6px 0 0}p{overflow-wrap:anywhere}small{color:#aab8a8}</style><h1>Dixie Flatline</h1><p><small>Mobile consent · build 6</small></p><p>Authorize <strong>'+escape(details.clientName)+'</strong> to read, add and update private vault cards and notes.</p><p>Redirect destination: <strong>'+escape(details.redirectHost)+'</strong></p>'+ (details.clientDomain?'<p>Client domain: '+escape(details.clientDomain)+'</p>':'<p><small>Client name is self-reported. Verify the destination before approving.</small></p>')+(details.redirectIsLoopback?'<p>Warning: a local program may receive this connection.</p>':'')+'<form method="post" action="/authorize"><input type="hidden" name="handle" value="'+escape(token)+'"><label for="key">Owner key</label><input id="key" type="password" name="key" autocomplete="current-password"><button name="decision" value="approve">Authorize</button><button name="decision" value="deny" formnovalidate>Cancel</button></form></html>';
+function page(details,token,provider){
+ return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dixie Flatline // authorize</title><style>body{font:16px system-ui;margin:32px auto;max-width:480px;padding:16px;background:#111815;color:#e5e8dc}h1{color:#d4ee79}input,button{font:inherit;padding:12px;box-sizing:border-box}input{width:100%;background:#202c26;color:white;border:1px solid #87998b}button{margin:12px 6px 0 0}p{overflow-wrap:anywhere}small{color:#aab8a8}</style><h1>Dixie Flatline</h1><p><small>Mobile consent · build 6</small></p><p>Authorize <strong>'+escape(details.clientName)+'</strong> to read, add and update private vault cards and notes.</p><p>Verified '+escape(provider)+' redirect destination: <strong>'+escape(details.redirectHost)+'</strong></p>'+ (details.clientDomain?'<p>Client domain: '+escape(details.clientDomain)+'</p>':'<p><small>Client name is self-reported. Verify the destination before approving.</small></p>')+(details.redirectIsLoopback?'<p>Warning: a local program may receive this connection.</p>':'')+'<form method="post" action="/authorize"><input type="hidden" name="handle" value="'+escape(token)+'"><label for="key">Owner key</label><input id="key" type="password" name="key" autocomplete="current-password"><button name="decision" value="approve">Authorize</button><button name="decision" value="deny" formnovalidate>Cancel</button></form></html>';
 }
 function securedHtml(h){h.set('Content-Type','text/html; charset=utf-8');h.set('Cache-Control','no-store');h.set('X-Content-Type-Options','nosniff');h.set('Referrer-Policy','strict-origin');h.set('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://oauth-redirect.googleusercontent.com https://oauth-redirect-sandbox.googleusercontent.com https://oauth-redirect-test.googleusercontent.com; frame-ancestors 'none'; base-uri 'none'");return h}
 function continuePage(redirectTo,headers=new Headers()){
- if(!googleRedirect(redirectTo))return result({error:'Invalid Gemini callback'},400);
+ const provider=callbackProvider(redirectTo,true);
+ if(!provider)return result({error:'Invalid OAuth callback'},400);
  headers=securedHtml(headers);headers.set('Referrer-Policy','no-referrer');
  const host=new URL(redirectTo).hostname;
- return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dixie Flatline // handoff</title><style>body{font:16px system-ui;margin:32px auto;padding:16px;max-width:480px;background:#111815;color:#e5e8dc}h1{color:#d4ee79}a{display:inline-block;color:#111815;background:#d4ee79;text-decoration:none;font-weight:bold;padding:16px 20px;border-radius:3px}small,p{overflow-wrap:anywhere}</style><h1>Authorization accepted</h1><p>Dixie issued your one-time authorization code. Gemini needs to receive it to finish connecting.</p><p><small>Verified Google destination: '+escape(host)+'</small></p><a id="continue-gemini" href="'+escape(redirectTo)+'" rel="noreferrer">Continue to Gemini</a><p><small>Tap once. Do not copy or share the callback address.</small></p></html>',{status:200,headers});
+ return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dixie Flatline // handoff</title><style>body{font:16px system-ui;margin:32px auto;padding:16px;max-width:480px;background:#111815;color:#e5e8dc}h1{color:#d4ee79}a{display:inline-block;color:#111815;background:#d4ee79;text-decoration:none;font-weight:bold;padding:16px 20px;border-radius:3px}small,p{overflow-wrap:anywhere}</style><h1>Authorization accepted</h1><p>Dixie issued your one-time authorization code. '+escape(provider)+' needs to receive it to finish connecting.</p><p><small>Verified '+escape(provider)+' destination: '+escape(host)+'</small></p><a id="continue-'+provider.toLowerCase()+'" href="'+escape(redirectTo)+'" rel="noreferrer">Continue to '+escape(provider)+'</a><p><small>Tap once. Do not copy or share the callback address.</small></p></html>',{status:200,headers});
 }
 const authHandler={async fetch(req,env){
  const url=new URL(req.url);
@@ -151,10 +150,11 @@ const authHandler={async fetch(req,env){
   if(req.method==='GET'){
    stage='parse-request';const parsed=await oauth.parseAuthRequest(req);stage='describe-client';const details=await oauth.describeConsent(parsed);
    if(details.scope.some(s=>s!==scope))return result({error:'Unsupported scope'},400);
-   if(!googleRedirect(parsed.redirectUri)||parsed.responseType!=='code'||parsed.codeChallengeMethod!=='S256'||!parsed.codeChallenge)return result({error:'Only verified Gemini OAuth callbacks with PKCE are allowed.',stage:'validate-client',reason:'redirect-or-pkce'},400);
+   const provider=callbackProvider(parsed.redirectUri);
+   if(!provider||parsed.responseType!=='code'||parsed.codeChallengeMethod!=='S256'||!parsed.codeChallenge)return result({error:'Only approved Gemini or Claude OAuth callbacks with S256 PKCE are allowed.',stage:'validate-client',reason:'redirect-or-pkce'},400);
    stage='create-consent';const consent=await oauth.beginConsent(parsed);
    stage='create-mobile-consent';const token=await createMobileConsent(env,consent.handle,parsed);
-   return new Response(page(details,token),{headers:securedHtml(consent.headers)});
+   return new Response(page(details,token,provider),{headers:securedHtml(consent.headers)});
   }
   if(req.method==='POST'){
    // Android/browser privacy contexts can suppress Origin or serialize it as null.
@@ -165,11 +165,11 @@ const authHandler={async fetch(req,env){
    const body=await req.text();if(body.length>16384)return result({error:'Invalid request'},400);
    const form=new URLSearchParams(body),token=form.get('handle')??'';
    const decision=form.get('decision');
-   if(decision!=='deny'&&(decision!=='approve'||!await same(form.get('key'),env.DIXIE_OWNER_KEY)))return result({error:'Owner key incorrect. Return to Gemini and start authorization again.'},403);
+   if(decision!=='deny'&&(decision!=='approve'||!await same(form.get('key'),env.DIXIE_OWNER_KEY)))return result({error:'Owner key incorrect. Return to your AI client and start authorization again.'},403);
    stage='verify-form-proof';const opened=await openMobileConsent(env,token);
-   if(!opened.data)return result({error:'Consent form invalid. Restart from Gemini.',stage,reason:opened.reason},400);
+   if(!opened.data)return result({error:'Consent form invalid. Restart from your AI client.',stage,reason:opened.reason},400);
    const {handle,request:saved}=opened.data;
-   if(!googleRedirect(saved.redirectUri)||saved.responseType!=='code'||saved.codeChallengeMethod!=='S256'||!saved.codeChallenge)return result({error:'Invalid Gemini authorization request.'},400);
+   if(!callbackProvider(saved.redirectUri)||saved.responseType!=='code'||saved.codeChallengeMethod!=='S256'||!saved.codeChallenge)return result({error:'Invalid OAuth authorization request.'},400);
    stage='claim-form-proof';claim=await claimMobileConsent(env.DB,opened.data);
    if(claim.reason)return result({error:'The database did not confirm the authorization claim.',stage,reason:claim.reason},503);
    if(!claim.owned){if(decision==='deny')return result({error:'Authorization cancelled.'},400);return retryConsent(env,claim)}
@@ -179,11 +179,11 @@ const authHandler={async fetch(req,env){
    }
    // A fresh owner-key proof is required on every submission; there is no ambient
    // login session. If the browser suppresses the normal cookie, the server-stored,
-   // single-use form proof plus the verified Google redirect and PKCE are required.
+   // single-use form proof plus the approved OAuth redirect and PKCE are required.
    stage='verify-consent';let request=saved, responseHeaders=new Headers();
    try{const approved=await oauth.approveConsent(req,handle,{scope:[scope]});request=approved.request;responseHeaders=approved.headers}
    catch(e){if(e?.description!=='This authorization was not started in this browser; start again')throw e}
-   if(!googleRedirect(request.redirectUri)||request.responseType!=='code'||request.codeChallengeMethod!=='S256'||!request.codeChallenge)return result({error:'Invalid Gemini authorization request.'},400);
+   if(!callbackProvider(request.redirectUri)||request.responseType!=='code'||request.codeChallengeMethod!=='S256'||!request.codeChallenge)return result({error:'Invalid OAuth authorization request.'},400);
    stage='issue-code';const {redirectTo}=await oauth.completeAuthorization({request,userId:'owner',metadata:{},scope:[scope],props:{userId:'owner',epoch:await epoch(env)}});
    stage='record-code-receipt';await saveConsentReceipt(env,claim,redirectTo);await traceIssue(env,redirectTo);
    return continuePage(redirectTo,responseHeaders);
@@ -202,7 +202,7 @@ const authHandler={async fetch(req,env){
   else if(detail==='Invalid redirect URI'||message.startsWith('Invalid redirect URI.'))reason='redirect-validation';
   else if(['invalid_request','invalid_scope','unauthorized_client','unsupported_response_type','invalid_target'].includes(e?.code))reason=e.code;
   if(claim?.owned){try{await claim.db.prepare("UPDATE dixie_consent_receipts SET status='failed',failure=? WHERE id=? AND claimant=? AND status='pending'").bind(stage+':'+reason,claim.id,claim.claimant).run()}catch{}}
-  const hint=reason==='browser-cookie-missing'||reason==='browser-session-mismatch'?'Start authorization in one Chrome tab, allowing cookies. Do not switch browsers or private sessions.':reason==='consent-not-found'?'Start a new authorization in Gemini and wait 60 seconds on Dixie before submitting.':'Restart authorization from Gemini.';
+  const hint=reason==='browser-cookie-missing'||reason==='browser-session-mismatch'?'Start authorization in one Chrome tab, allowing cookies. Do not switch browsers or private sessions.':reason==='consent-not-found'?'Start a new authorization in your AI client and wait 60 seconds on Dixie before submitting.':'Restart authorization from your AI client.';
   return result({error:'Authorization could not complete.',stage,reason,hint},400);
  }
 }};
@@ -248,7 +248,7 @@ export default {async fetch(req,env={},ctx){
  if(path.startsWith('/api/'))return result({error:'Not found'},404);
  const provider=new OAuthProvider({apiRoute:'/mcp',apiHandler:{async fetch(request,env,ctx){
    if(new URL(request.url).pathname!=='/mcp')return result({error:'Not found'},404);
-   if(ctx.props?.userId!=='owner'||!await same(ctx.props?.epoch,await epoch(env)))return result({error:'Authorization expired; reconnect Gemini.'},401);
+   if(ctx.props?.userId!=='owner'||!await same(ctx.props?.epoch,await epoch(env)))return result({error:'Authorization expired; reconnect your AI client.'},401);
    const copy=request.method==='POST'?request.clone():null;
    const response=await createMcpHandler(()=>createServer(env),{allowedHostnames:[new URL(env.MCP_RESOURCE).hostname]})(request,env,ctx);
    if(copy)await traceMcp(copy,response,env);return response;
