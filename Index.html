@@ -1,0 +1,1308 @@
+```html
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Gemini Home Base</title>
+  <meta name="description" content="A personal, local-first portal and field journal for Gemini conversations, ongoing projects, resources, and notes." />
+  <meta name="theme-color" content="#0f111a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Gemini Base" />
+
+  <!-- Unique Inline SVG Favicon & Home-Screen Icon -->
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='28' fill='%230f111a'/%3E%3Crect x='8' y='8' width='112' height='112' rx='22' fill='none' stroke='%23e5a95c' stroke-opacity='0.35' stroke-width='2'/%3E%3Cpath d='M64 20 C68 48, 80 60, 108 64 C80 68, 68 80, 64 108 C60 80, 48 68, 20 64 C48 60, 60 48, 64 20 Z' fill='%23e5a95c'/%3E%3Ccircle cx='64' cy='64' r='8' fill='%2378b7d4'/%3E%3C/svg%3E" />
+  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' rx='36' fill='%230f111a'/%3E%3Cpath d='M90 28 C96 68, 112 84, 152 90 C112 96, 96 112, 90 152 C84 112, 68 96, 28 90 C68 84, 84 68, 90 28 Z' fill='%23e5a95c'/%3E%3Ccircle cx='90' cy='90' r='11' fill='%2378b7d4'/%3E%3C/svg%3E" />
+
+  <!-- Editorial & UI Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            desk: '#0f111a',
+            paper: '#171a26',
+            paperHover: '#1f2435',
+            paperLine: '#282e42',
+            brass: '#e5a95c',
+            brassDim: '#b88342',
+            celestial: '#78b7d4',
+            ink: '#f0ede6',
+            inkMuted: '#9da3b4',
+            inkFaint: '#6b7285'
+          },
+          fontFamily: {
+            serif: ['"Newsreader"', 'Georgia', 'serif'],
+            sans: ['"Inter"', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace']
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    /* Subtle starlit desk ambiance */
+    body {
+      background-color: #0f111a;
+      background-image:
+        radial-gradient(ellipse 80% 50% at 15% -10%, rgba(120, 183, 212, 0.08), transparent 60%),
+        radial-gradient(ellipse 70% 45% at 85% 0%, rgba(229, 169, 92, 0.07), transparent 55%),
+        radial-gradient(1px 1px at 18% 24%, rgba(240, 237, 230, 0.25), transparent 100%),
+        radial-gradient(1px 1px at 72% 18%, rgba(240, 237, 230, 0.2), transparent 100%),
+        radial-gradient(1px 1px at 44% 65%, rgba(229, 169, 92, 0.2), transparent 100%),
+        radial-gradient(1px 1px at 88% 72%, rgba(120, 183, 212, 0.22), transparent 100%);
+      color: #f0ede6;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* Custom subtle scrollbar */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #0f111a; }
+    ::-webkit-scrollbar-thumb { background: #282e42; border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #3a425e; }
+
+    /* Smooth card entrance */
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-up { animation: fadeUp 0.22s ease-out both; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col lg:flex-row selection:bg-brass/30 selection:text-ink">
+
+  <!-- ===================================================================== -->
+  <!-- MOBILE TOP BAR                                                        -->
+  <!-- ===================================================================== -->
+  <header class="lg:hidden sticky top-0 z-30 flex items-center justify-between px-4 py-3 bg-desk/90 backdrop-blur-md border-b border-paperLine">
+    <div class="flex items-center gap-3 min-w-0">
+      <button id="mobileMenuBtn" type="button" aria-label="Open spaces menu"
+        class="p-2 rounded-xl bg-paper border border-paperLine text-ink hover:border-brass/50 transition">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h10"/>
+        </svg>
+      </button>
+      <div class="flex items-center gap-2 min-w-0">
+        <svg class="w-5 h-5 text-brass shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M12 2C12.8 7.5 16.5 11.2 22 12C16.5 12.8 12.8 16.5 12 22C11.2 16.5 7.5 12.8 2 12C7.5 11.2 11.2 7.5 12 2Z"/>
+        </svg>
+        <span class="font-serif text-lg font-medium tracking-tight truncate">Gemini Home Base</span>
+      </div>
+    </div>
+
+    <a href="https://gemini.google.com/app" target="_blank" rel="noopener noreferrer"
+      class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-brass text-desk font-medium text-xs shadow-lg shadow-brass/10 hover:brightness-110 transition shrink-0">
+      <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M12 2C12.8 7.5 16.5 11.2 22 12C16.5 12.8 12.8 16.5 12 22C11.2 16.5 7.5 12.8 2 12C7.5 11.2 11.2 7.5 12 2Z"/>
+      </svg>
+      <span>Open Gemini</span>
+    </a>
+  </header>
+
+  <!-- Mobile Sidebar Backdrop -->
+  <div id="sidebarBackdrop" class="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs hidden lg:hidden"></div>
+
+  <!-- ===================================================================== -->
+  <!-- SIDEBAR: SPACES & QUICK ACTIONS                                       -->
+  <!-- ===================================================================== -->
+  <aside id="sidebar"
+    class="fixed lg:sticky top-0 left-0 z-50 lg:z-20 h-screen w-72 shrink-0 flex flex-col bg-desk/95 lg:bg-paper/45 backdrop-blur-md border-r border-paperLine transform -translate-x-full lg:translate-x-0 transition-transform duration-200 ease-out">
+
+    <!-- Brand / Portal Header -->
+    <div class="p-5 pb-4 border-b border-paperLine/70 flex items-center justify-between">
+      <div>
+        <div class="flex items-center gap-2.5">
+          <svg class="w-6 h-6 text-brass shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C12.8 7.5 16.5 11.2 22 12C16.5 12.8 12.8 16.5 12 22C11.2 16.5 7.5 12.8 2 12C7.5 11.2 11.2 7.5 12 2Z"/>
+          </svg>
+          <h1 class="font-serif text-xl font-medium tracking-tight text-ink">Gemini Home Base</h1>
+        </div>
+        <p class="mt-1 text-xs text-inkMuted font-mono tracking-wide">local field journal · v1</p>
+      </div>
+      <button id="closeSidebarBtn" type="button" aria-label="Close menu"
+        class="lg:hidden p-1.5 rounded-lg text-inkMuted hover:text-ink hover:bg-paperHover transition">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Primary Gemini Shortcut (Desktop Sidebar) -->
+    <div class="p-4 pb-2 hidden lg:block">
+      <a href="https://gemini.google.com/app" target="_blank" rel="noopener noreferrer"
+        class="w-full flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-xl bg-brass text-desk font-semibold text-sm shadow-lg shadow-brass/10 hover:brightness-110 active:scale-[0.99] transition">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 2C12.8 7.5 16.5 11.2 22 12C16.5 12.8 12.8 16.5 12 22C11.2 16.5 7.5 12.8 2 12C7.5 11.2 11.2 7.5 12 2Z"/>
+        </svg>
+        <span>Open Gemini</span>
+        <svg class="w-3.5 h-3.5 opacity-75" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M7 17L17 7M7 7h10v10"/>
+        </svg>
+      </a>
+    </div>
+
+    <!-- Spaces List -->
+    <div class="flex-1 overflow-y-auto px-3 py-3">
+      <div class="flex items-center justify-between px-2 mb-2">
+        <span class="text-[11px] font-mono uppercase tracking-wider text-inkFaint">Spaces</span>
+        <button id="addSpaceBtn" type="button"
+          class="inline-flex items-center gap-1 text-xs text-brass hover:text-ink transition px-1.5 py-0.5 rounded-md hover:bg-paperHover">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
+          </svg>
+          <span>New</span>
+        </button>
+      </div>
+
+      <nav id="spacesNav" class="space-y-1"></nav>
+    </div>
+
+    <!-- Footer Stats & Backup -->
+    <div class="p-4 border-t border-paperLine/70 space-y-3 bg-desk/50">
+      <div id="sidebarStats" class="flex items-center justify-between text-xs text-inkMuted font-mono px-1"></div>
+      <div class="grid grid-cols-2 gap-2">
+        <button id="openBackupModalBtn" type="button"
+          class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-paper border border-paperLine text-xs text-ink hover:border-brass/50 hover:bg-paperHover transition">
+          <svg class="w-3.5 h-3.5 text-brass" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"/>
+          </svg>
+          <span>Backup</span>
+        </button>
+        <button id="addItemSidebarBtn" type="button"
+          class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-celestial/15 border border-celestial/35 text-xs text-celestial hover:bg-celestial/25 transition">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
+          </svg>
+          <span>Add Entry</span>
+        </button>
+      </div>
+      <p class="text-[11px] text-inkFaint text-center leading-snug">
+        100% local in your browser. Nothing leaves this device.
+      </p>
+    </div>
+  </aside>
+
+  <!-- ===================================================================== -->
+  <!-- MAIN EDITORIAL CANVAS                                                 -->
+  <!-- ===================================================================== -->
+  <main class="flex-1 min-w-0 px-4 sm:px-6 lg:px-10 py-6 lg:py-8 max-w-5xl w-full mx-auto">
+
+    <!-- Dynamic Space Atmosphere Banner -->
+    <section id="spaceBanner" class="relative overflow-hidden rounded-2xl border border-paperLine bg-paper mb-6 transition-colors">
+      <!-- Atmospheric SVG Motif injected via JS -->
+      <div id="spaceBannerMotif" class="pointer-events-none absolute inset-0 opacity-35"></div>
+
+      <div class="relative z-10 p-5 sm:p-7 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 mb-1.5">
+            <span id="spaceBannerIcon" class="text-xl leading-none"></span>
+            <span id="spaceBannerMeta" class="font-mono text-[11px] uppercase tracking-widest text-inkMuted"></span>
+          </div>
+          <h2 id="spaceBannerTitle" class="font-serif text-3xl sm:text-4xl font-medium tracking-tight text-ink leading-tight"></h2>
+          <p id="spaceBannerSubtitle" class="mt-1.5 text-sm text-inkMuted max-w-2xl leading-relaxed"></p>
+        </div>
+
+        <div class="flex items-center gap-2 shrink-0 flex-wrap">
+          <button id="editCurrentSpaceBtn" type="button"
+            class="hidden px-3 py-2 rounded-xl bg-desk/70 border border-paperLine text-xs text-inkMuted hover:text-ink hover:border-brass/50 transition inline-flex items-center gap-1.5">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z"/>
+            </svg>
+            <span>Edit Space</span>
+          </button>
+          <button id="addItemMainBtn" type="button"
+            class="px-4 py-2 rounded-xl bg-ink text-desk font-medium text-xs sm:text-sm hover:bg-brass transition inline-flex items-center gap-1.5 shadow-sm">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
+            </svg>
+            <span>New Entry</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Search & Filter Bar -->
+    <section class="mb-6 space-y-3">
+      <div class="flex flex-col sm:flex-row gap-3">
+        <div class="relative flex-1">
+          <svg class="w-4 h-4 text-inkFaint absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11A6 6 0 115 11a6 6 0 0112 0z"/>
+          </svg>
+          <input id="searchInput" type="search" placeholder="Search titles, notes, URLs, or #tags..."
+            class="w-full pl-10 pr-4 py-2.5 rounded-xl bg-paper border border-paperLine text-sm text-ink placeholder:text-inkFaint focus:outline-none focus:border-brass/60 transition" />
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button data-filter="all" class="filter-pill px-3 py-1.5 rounded-full text-xs font-medium border transition">All</button>
+        <button data-filter="chat" class="filter-pill px-3 py-1.5 rounded-full text-xs font-medium border transition">✦ Gemini Chats</button>
+        <button data-filter="resource" class="filter-pill px-3 py-1.5 rounded-full text-xs font-medium border transition">Resources</button>
+        <button data-filter="note" class="filter-pill px-3 py-1.5 rounded-full text-xs font-medium border transition">Notes</button>
+        <button id="favOnlyBtn" type="button"
+          class="px-3 py-1.5 rounded-full text-xs font-medium border border-paperLine bg-paper text-inkMuted hover:text-brass hover:border-brass/40 transition inline-flex items-center gap-1.5">
+          <span>★</span>
+          <span>Favorites</span>
+        </button>
+
+        <span id="resultsCount" class="ml-auto font-mono text-[11px] text-inkFaint"></span>
+      </div>
+    </section>
+
+    <!-- Items Feed -->
+    <section id="itemsContainer" class="space-y-3"></section>
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL: ADD / EDIT ITEM                                                -->
+  <!-- ===================================================================== -->
+  <div id="itemModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+    <div class="w-full max-w-lg rounded-2xl bg-paper border border-paperLine shadow-2xl overflow-hidden animate-fade-up">
+      <div class="px-5 py-4 border-b border-paperLine flex items-center justify-between">
+        <h3 id="itemModalTitle" class="font-serif text-xl font-medium text-ink">New Entry</h3>
+        <button data-close-modal="itemModal" type="button" class="p-1.5 rounded-lg text-inkMuted hover:text-ink hover:bg-paperHover transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <form id="itemForm" class="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
+        <input type="hidden" id="itemIdField" />
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="itemTypeField" class="block text-xs font-mono uppercase tracking-wider text-inkMuted mb-1.5">Type</label>
+            <select id="itemTypeField" class="w-full px-3 py-2.5 rounded-xl bg-desk border border-paperLine text-sm text-ink focus:outline-none focus:border-brass/60">
+              <option value="chat">✦ Gemini Chat</option>
+              <option value="resource">Resource / Link</option>
+              <option value="note">Personal Note</option>
+            </select>
+          </div>
+          <div>
+            <label for="itemSpaceField" class="block text-xs font-mono uppercase tracking-wider text-inkMuted mb-1.5">Space</label>
+            <select id="itemSpaceField" class="w-full px-3 py-2.5 rounded-xl bg-desk border border-paperLine text-sm text-ink focus:outline-none focus:border-brass/60"></select>
+          </div>
+        </div>
+
+        <div>
+          <label for="itemTitleField" class="block text-xs font-mono uppercase tracking-wider text-inkMuted mb-1.5">Title</label>
+          <input id="itemTitleField" type="text" required placeholder="e.g., Maytag A610 belt tension notes"
+            class="w-full px-3.5 py-2.5 rounded-xl bg-desk border border-paperLine text-sm text-ink placeholder:text-inkFaint focus:outline-none focus:border-brass/60" />
+        </div>
+
+        <div id="itemUrlGroup">
+          <label for="itemUrlField" class="block text-xs font-mono uppercase tracking-wider text-inkMuted mb-1.5">URL <span id="urlOptionalLabel" class="text-inkFaint normal-case font-sans">(optional for notes)</span></label>
+          <input id="itemUrlField" type="url" placeholder="https://gemini.google.com/app/..."
+            class="w-full px-3.5 py-2.5 rounded-xl bg-desk border border-paperLine text-sm text-ink placeholder:text-inkFaint focus:outline-none focus:border-brass/60 font-mono text-xs" />
+        </div>
+
+        <div>
+          <label for="itemTagsField" class="block text-xs font-mono uppercase tracking-wider text-inkMuted mb-1.5">Tags <span class="text-inkFaint normal-case font-sans">(comma-separated)</span></label>
+          <input id="itemTagsField" type="text" placeholder="drafting, chapter-3, outline"
+            class="w-full px-3.5 py-2.5 rounded-xl bg-desk border border-paperLine text-sm text-ink placeholder:text-inkFaint focus:outline-none focus:border-brass/60 font-mono text-xs" />
+        </div>
+
+        <div>
+          <label for="itemNotesField" class="block text-xs font-mono uppercase tracking-wider text-inkMuted mb-1.5">Notes / Description</label>
+          <textarea id="itemNotesField" rows="4" placeholder="Context, next steps, or key takeaways..."
+            class="w-full px-3.5 py-2.5 rounded-xl bg-desk border border-paperLine text-sm text-ink placeholder:text-inkFaint focus:outline-none focus:border-brass/60 resize-y"></textarea>
+        </div>
+
+        <label class="flex items-center gap-2.5 cursor-pointer select-none pt-1">
+          <input id="itemFavField" type="checkbox" class="w-4 h-4 rounded accent-brass bg-desk border-paperLine" />
+          <span class="text-sm text-inkMuted">Star as favorite (pins to top of overview)</span>
+        </label>
+
+        <div class="pt-3 border-t border-paperLine flex items-center justify-end gap-2">
+          <button data-close-modal="itemModal" type="button" class="px-4 py-2 rounded-xl text-xs font-medium text-inkMuted hover:text-ink hover:bg-paperHover transition">Cancel</button>
+          <button type="submit" class="px-5 py-2 rounded-xl bg-brass text-desk text-xs font-semibold hover:brightness-110 transition">Save Entry</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL: ADD / EDIT SPACE                                               -->
+  <!-- ===================================================================== -->
+  <div id="spaceModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+    <div class="w-full max-w-md rounded-2xl bg-paper border border-paperLine shadow-2xl overflow-hidden animate-fade-up">
+      <div class="px-5 py-4 border-b border-paperLine flex items-center justify-between">
+        <h3 id="spaceModalTitle" class="font-serif text-xl font-medium text-ink">New Space</h3>
+        <button data-close-modal="spaceModal" type="button" class="p-1.5 rounded-lg text-inkMuted hover:text-ink hover:bg-paperHover transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <form id="spaceForm" class="p-5 space-y-4">
+        <input type="hidden" id="spaceIdField" />
+
+        <div class="grid grid-cols-4 gap-3">
+          <div class="col-span-1">
+            <label for="spaceIconField" class="block text-xs font-mono uppercase tracking-wider text-inkMuted mb-1.5">Icon</label>
+            <input id="spaceIconField" type="text" maxlength="4" value="✦"
+              class="w-full px-3 py-2.5 rounded-xl bg-desk border border-paperLine text-center text-lg focus:outline-none focus:border-brass/60" />
+          </div>
+          <div class="col-span-3">
+            <label for="spaceNameField" class="block text-xs font-mono uppercase tracking-wider text-inkMuted mb-1.5">Space Name</label>
+            <input id="spaceNameField" type="text" required placeholder="e.g., Woodshop"
+              class="w-full px-3.5 py-2.5 rounded-xl bg-desk border border-paperLine text-sm text-ink placeholder:text-inkFaint focus:outline-none focus:border-brass/60" />
+          </div>
+        </div>
+
+        <div>
+          <label for="spaceSubtitleField" class="block text-xs font-mono uppercase tracking-wider text-inkMuted mb-1.5">Subtitle / Atmosphere</label>
+          <input id="spaceSubtitleField" type="text" placeholder="Short description of what lives in this room"
+            class="w-full px-3.5 py-2.5 rounded-xl bg-desk border border-paperLine text-sm text-ink placeholder:text-inkFaint focus:outline-none focus:border-brass/60" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-mono uppercase tracking-wider text-inkMuted mb-2">Accent Color</label>
+          <div id="colorPalette" class="flex flex-wrap gap-2.5"></div>
+          <input type="hidden" id="spaceColorField" value="#e5a95c" />
+        </div>
+
+        <div class="pt-3 border-t border-paperLine flex items-center justify-between gap-2">
+          <button id="deleteSpaceBtn" type="button" class="hidden px-3 py-2 rounded-xl text-xs font-medium text-red-400 hover:bg-red-500/10 transition">Delete Space</button>
+          <div class="flex items-center gap-2 ml-auto">
+            <button data-close-modal="spaceModal" type="button" class="px-4 py-2 rounded-xl text-xs font-medium text-inkMuted hover:text-ink hover:bg-paperHover transition">Cancel</button>
+            <button type="submit" class="px-5 py-2 rounded-xl bg-brass text-desk text-xs font-semibold hover:brightness-110 transition">Save Space</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL: BACKUP / IMPORT / RESET                                        -->
+  <!-- ===================================================================== -->
+  <div id="backupModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+    <div class="w-full max-w-md rounded-2xl bg-paper border border-paperLine shadow-2xl overflow-hidden animate-fade-up">
+      <div class="px-5 py-4 border-b border-paperLine flex items-center justify-between">
+        <h3 class="font-serif text-xl font-medium text-ink">Local Data & Backup</h3>
+        <button data-close-modal="backupModal" type="button" class="p-1.5 rounded-lg text-inkMuted hover:text-ink hover:bg-paperHover transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <div class="p-5 space-y-5">
+        <p class="text-xs text-inkMuted leading-relaxed">
+          All spaces, links, and notes live exclusively in your browser's <code class="font-mono text-brass">localStorage</code> under key <code class="font-mono text-celestial">gemini_home_base_v1</code>. Export a JSON snapshot anytime to back up or move between devices.
+        </p>
+
+        <div class="space-y-2.5">
+          <button id="exportJsonBtn" type="button"
+            class="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-brass text-desk text-sm font-semibold hover:brightness-110 transition">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"/></svg>
+            <span>Export JSON Backup</span>
+          </button>
+
+          <label class="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-desk border border-paperLine text-sm text-ink hover:border-celestial/50 hover:bg-paperHover transition cursor-pointer">
+            <svg class="w-4 h-4 text-celestial" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M17 8l-5-5-5 5M12 3v12"/></svg>
+            <span>Import JSON Backup</span>
+            <input id="importJsonInput" type="file" accept="application/json,.json" class="hidden" />
+          </label>
+        </div>
+
+        <!-- Import Mode Prompt -->
+        <div id="importConfirmBox" class="hidden p-4 rounded-xl bg-desk border border-celestial/40 space-y-3">
+          <p id="importSummaryText" class="text-xs text-ink"></p>
+          <div class="flex items-center gap-2">
+            <button id="importMergeBtn" type="button" class="flex-1 py-2 rounded-lg bg-celestial/20 border border-celestial/40 text-celestial text-xs font-medium hover:bg-celestial/30 transition">Merge</button>
+            <button id="importReplaceBtn" type="button" class="flex-1 py-2 rounded-lg bg-brass text-desk text-xs font-semibold hover:brightness-110 transition">Replace All</button>
+            <button id="importCancelBtn" type="button" class="px-3 py-2 rounded-lg text-xs text-inkMuted hover:text-ink transition">Cancel</button>
+          </div>
+        </div>
+
+        <div class="pt-4 border-t border-paperLine flex items-center justify-between">
+          <span class="text-xs text-inkFaint">Need a fresh start?</span>
+          <button id="resetDemoBtn" type="button" class="text-xs text-red-400 hover:underline">Reset Demo Data</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- TOAST NOTIFICATION                                                    -->
+  <!-- ===================================================================== -->
+  <div id="toast" class="fixed bottom-5 right-5 z-[60] pointer-events-none opacity-0 translate-y-2 transition-all duration-200">
+    <div id="toastInner" class="px-4 py-2.5 rounded-xl bg-paper border border-brass/50 text-xs text-ink shadow-xl font-medium"></div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- APPLICATION LOGIC                                                     -->
+  <!-- ===================================================================== -->
+  <script>
+    (() => {
+      const STORAGE_KEY = 'gemini_home_base_v1';
+      const SCHEMA_VERSION = 1;
+      const ALL_SPACE_ID = '__all__';
+
+      const ACCENT_PALETTE = [
+        { name: 'Brass', value: '#e5a95c' },
+        { name: 'Celestial', value: '#78b7d4' },
+        { name: 'Sage', value: '#8cb393' },
+        { name: 'Terracotta', value: '#d9826c' },
+        { name: 'Lavender', value: '#a594d4' },
+        { name: 'Slate', value: '#9da3b4' }
+      ];
+
+      function generateId(prefix = 'id') {
+        return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      }
+
+      function createSeedData() {
+        const now = new Date().toISOString();
+        return {
+          version: SCHEMA_VERSION,
+          spaces: [
+            {
+              id: 'sp_fiction',
+              name: 'Literary Fiction',
+              icon: '📖',
+              color: '#e5a95c',
+              subtitle: 'Novel drafting, character arcs, scene studies, and developmental notes.',
+              motif: 'lines'
+            },
+            {
+              id: 'sp_gamedev',
+              name: '2D Game Dev',
+              icon: '🕹️',
+              color: '#78b7d4',
+              subtitle: 'Browser prototypes, pixel sprites, scrapyard physics, and side-scroller ideas.',
+              motif: 'grid'
+            },
+            {
+              id: 'sp_garage',
+              name: 'Garage & Repairs',
+              icon: '🔧',
+              color: '#d9826c',
+              subtitle: 'Appliance overhauls, Maytag A610, small engines, and truck maintenance logs.',
+              motif: 'rings'
+            },
+            {
+              id: 'sp_electronics',
+              name: "Kids' Electronics",
+              icon: '⚡',
+              color: '#8cb393',
+              subtitle: 'Snap Circuits builds, electromagnets, and weekend hands-on experiments.',
+              motif: 'nodes'
+            },
+            {
+              id: 'sp_vintage',
+              name: 'Vintage & Odds',
+              icon: '🧭',
+              color: '#a594d4',
+              subtitle: 'eBay finds, restoration notes, collectibles, and curious relics.',
+              motif: 'stars'
+            }
+          ],
+          items: [
+            {
+              id: 'it_1',
+              spaceId: 'sp_fiction',
+              type: 'chat',
+              title: 'Chapter 3 Pacing & Dialogue Pass',
+              url: 'https://gemini.google.com/app',
+              tags: ['novel', 'revision', 'pacing'],
+              notes: 'Working through the diner scene tension. Tighten the subtext in the final page before the storm rolls in.',
+              favorite: true,
+              createdAt: now,
+              updatedAt: now
+            },
+            {
+              id: 'it_2',
+              spaceId: 'sp_gamedev',
+              type: 'note',
+              title: 'Scrapyard Platformer Jump Feel',
+              url: '',
+              tags: ['physics', 'prototype'],
+              notes: 'Add 90ms coyote time and 110ms jump buffering so leaping off rusted conveyor ledges feels crisp on mobile touch.',
+              favorite: true,
+              createdAt: now,
+              updatedAt: now
+            },
+            {
+              id: 'it_3',
+              spaceId: 'sp_garage',
+              type: 'resource',
+              title: 'Maytag A610 Dependa-Care Notes',
+              url: 'https://gemini.google.com/app',
+              tags: ['maytag', 'appliance', 'belts'],
+              notes: 'Checklist for drive belt tension, damper pads, and tub bearing inspection before reassembly.',
+              favorite: false,
+              createdAt: now,
+              updatedAt: now
+            },
+            {
+              id: 'it_4',
+              spaceId: 'sp_electronics',
+              type: 'note',
+              title: 'Weekend Electromagnet Coil Build',
+              url: '',
+              tags: ['snap-circuits', 'kids', 'weekend'],
+              notes: 'Use 24AWG magnet wire wrapped tightly around an iron bolt. Compare paperclip lift count with 1 vs. 2 AA cells.',
+              favorite: false,
+              createdAt: now,
+              updatedAt: now
+            },
+            {
+              id: 'it_5',
+              spaceId: 'sp_vintage',
+              type: 'chat',
+              title: 'Brass Desk Lamp Restoration Plan',
+              url: 'https://gemini.google.com/app',
+              tags: ['restoration', 'ebay', 'lighting'],
+              notes: 'Compare gentle lacquer removal vs. keeping the patina; rewire with cloth-covered twisted cord.',
+              favorite: false,
+              createdAt: now,
+              updatedAt: now
+            }
+          ]
+        };
+      }
+
+      // ---------------------------------------------------------------------
+      // STATE & PERSISTENCE
+      // ---------------------------------------------------------------------
+      let state = loadState();
+      let activeSpaceId = ALL_SPACE_ID;
+      let activeTypeFilter = 'all';
+      let favoritesOnly = false;
+      let searchQuery = '';
+      let pendingImportData = null;
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return createSeedData();
+          const parsed = JSON.parse(raw);
+          if (!parsed || !Array.isArray(parsed.spaces) || !Array.isArray(parsed.items)) {
+            return createSeedData();
+          }
+          // Future-proof migration hook
+          parsed.version = SCHEMA_VERSION;
+          return parsed;
+        } catch (err) {
+          console.warn('Could not load saved data, falling back to seed:', err);
+          return createSeedData();
+        }
+      }
+
+      function saveState() {
+        try {
+          state.version = SCHEMA_VERSION;
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (err) {
+          showToast('Storage full or unavailable.', true);
+        }
+      }
+
+      function escapeHtml(str = '') {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function formatDate(iso) {
+        if (!iso) return '';
+        try {
+          const d = new Date(iso);
+          return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+        } catch {
+          return '';
+        }
+      }
+
+      function showToast(message, isError = false) {
+        const toast = document.getElementById('toast');
+        const inner = document.getElementById('toastInner');
+        inner.textContent = message;
+        inner.className = `px-4 py-2.5 rounded-xl bg-paper border text-xs text-ink shadow-xl font-medium ${
+          isError ? 'border-red-400/60' : 'border-brass/50'
+        }`;
+        toast.classList.remove('opacity-0', 'translate-y-2');
+        clearTimeout(window.__toastTimer);
+        window.__toastTimer = setTimeout(() => {
+          toast.classList.add('opacity-0', 'translate-y-2');
+        }, 2600);
+      }
+
+      // ---------------------------------------------------------------------
+      // ATMOSPHERIC SVG MOTIFS
+      // ---------------------------------------------------------------------
+      function getMotifSvg(motif, color) {
+        const c = color || '#e5a95c';
+        switch (motif) {
+          case 'grid':
+            return `<svg class="w-full h-full" xmlns="http://www.w3.org/2000/svg"><defs><pattern id="mGrid" width="28" height="28" patternUnits="userSpaceOnUse"><path d="M 28 0 L 0 0 0 28" fill="none" stroke="${c}" stroke-width="0.6" stroke-opacity="0.45"/></pattern></defs><rect width="100%" height="100%" fill="url(#mGrid)"/></svg>`;
+          case 'rings':
+            return `<svg class="w-full h-full" viewBox="0 0 600 180" preserveAspectRatio="xMaxYMid slice" xmlns="http://www.w3.org/2000/svg"><circle cx="520" cy="90" r="55" fill="none" stroke="${c}" stroke-width="1" stroke-opacity="0.5"/><circle cx="520" cy="90" r="95" fill="none" stroke="${c}" stroke-width="0.8" stroke-opacity="0.35"/><circle cx="520" cy="90" r="140" fill="none" stroke="${c}" stroke-width="0.6" stroke-opacity="0.2"/></svg>`;
+          case 'nodes':
+            return `<svg class="w-full h-full" viewBox="0 0 600 180" preserveAspectRatio="xMaxYMid slice" xmlns="http://www.w3.org/2000/svg"><path d="M380 40 L450 95 L530 50 L580 120 M450 95 L420 150 M530 50 L500 135" fill="none" stroke="${c}" stroke-width="1" stroke-opacity="0.4"/><circle cx="380" cy="40" r="3" fill="${c}"/><circle cx="450" cy="95" r="4" fill="${c}"/><circle cx="530" cy="50" r="3.5" fill="${c}"/><circle cx="580" cy="120" r="3" fill="${c}"/></svg>`;
+          case 'lines':
+            return `<svg class="w-full h-full" xmlns="http://www.w3.org/2000/svg"><defs><pattern id="mLines" width="100" height="22" patternUnits="userSpaceOnUse"><line x1="0" y1="21" x2="100" y2="21" stroke="${c}" stroke-width="0.6" stroke-opacity="0.35"/></pattern></defs><rect width="100%" height="100%" fill="url(#mLines)"/></svg>`;
+          default:
+            return `<svg class="w-full h-full" viewBox="0 0 600 180" preserveAspectRatio="xMaxYMid slice" xmlns="http://www.w3.org/2000/svg"><path d="M490 25 C493 48, 502 57, 525 60 C502 63, 493 72, 490 95 C487 72, 478 63, 455 60 C478 57, 487 48, 490 25 Z" fill="${c}" fill-opacity="0.45"/><circle cx="410" cy="120" r="2" fill="${c}"/><circle cx="555" cy="115" r="2.5" fill="${c}" fill-opacity="0.7"/><circle cx="360" cy="50" r="1.5" fill="${c}" fill-opacity="0.6"/></svg>`;
+        }
+      }
+
+      // ---------------------------------------------------------------------
+      // RENDERING
+      // ---------------------------------------------------------------------
+      function renderAll() {
+        renderSidebar();
+        renderBanner();
+        renderFilters();
+        renderItems();
+      }
+
+      function renderSidebar() {
+        const nav = document.getElementById('spacesNav');
+        const allCount = state.items.length;
+        const favCount = state.items.filter(i => i.favorite).length;
+
+        const isAllActive = activeSpaceId === ALL_SPACE_ID;
+        let html = `
+          <button type="button" data-select-space="${ALL_SPACE_ID}"
+            class="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left text-sm transition ${
+              isAllActive
+                ? 'bg-paperHover text-ink border border-brass/40 shadow-sm'
+                : 'text-inkMuted hover:text-ink hover:bg-paperHover/60 border border-transparent'
+            }">
+            <span class="flex items-center gap-2.5 min-w-0">
+              <span class="text-base leading-none">✦</span>
+              <span class="truncate font-medium">All Items</span>
+            </span>
+            <span class="font-mono text-[11px] text-inkFaint">${allCount}</span>
+          </button>
+          <div class="h-px bg-paperLine/60 my-2 mx-2"></div>
+        `;
+
+        state.spaces.forEach((sp, idx) => {
+          const count = state.items.filter(i => i.spaceId === sp.id).length;
+          const isActive = activeSpaceId === sp.id;
+          html += `
+            <div class="group flex items-center gap-1 rounded-xl border transition ${
+              isActive
+                ? 'bg-paperHover border-paperLine text-ink shadow-sm'
+                : 'border-transparent hover:bg-paperHover/60 text-inkMuted hover:text-ink'
+            }">
+              <button type="button" data-select-space="${sp.id}"
+                class="flex-1 flex items-center justify-between gap-2 px-3 py-2 text-left text-sm min-w-0">
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <span class="w-1.5 h-1.5 rounded-full shrink-0" style="background:${escapeHtml(sp.color)}"></span>
+                  <span class="text-base leading-none">${escapeHtml(sp.icon || '✦')}</span>
+                  <span class="truncate ${isActive ? 'font-medium text-ink' : ''}">${escapeHtml(sp.name)}</span>
+                </span>
+                <span class="font-mono text-[11px] text-inkFaint shrink-0">${count}</span>
+              </button>
+              <div class="hidden group-hover:flex lg:flex opacity-70 lg:opacity-0 group-hover:opacity-100 flex-col pr-1 transition">
+                <button type="button" data-move-space="${sp.id}" data-dir="-1" title="Move up" ${idx === 0 ? 'disabled' : ''}
+                  class="p-0.5 text-inkFaint hover:text-brass disabled:opacity-20">
+                  <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7"/></svg>
+                </button>
+                <button type="button" data-move-space="${sp.id}" data-dir="1" title="Move down" ${idx === state.spaces.length - 1 ? 'disabled' : ''}
+                  class="p-0.5 text-inkFaint hover:text-brass disabled:opacity-20">
+                  <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+                </button>
+              </div>
+            </div>
+          `;
+        });
+
+        nav.innerHTML = html;
+
+        document.getElementById('sidebarStats').innerHTML =
+          `<span>${state.spaces.length} spaces</span><span>${allCount} items · ★ ${favCount}</span>`;
+      }
+
+      function renderBanner() {
+        const banner = document.getElementById('spaceBanner');
+        const motifEl = document.getElementById('spaceBannerMotif');
+        const iconEl = document.getElementById('spaceBannerIcon');
+        const metaEl = document.getElementById('spaceBannerMeta');
+        const titleEl = document.getElementById('spaceBannerTitle');
+        const subtitleEl = document.getElementById('spaceBannerSubtitle');
+        const editBtn = document.getElementById('editCurrentSpaceBtn');
+
+        if (activeSpaceId === ALL_SPACE_ID) {
+          banner.style.borderColor = '#282e42';
+          motifEl.innerHTML = getMotifSvg('stars', '#e5a95c');
+          iconEl.textContent = '✦';
+          metaEl.textContent = 'Overview';
+          titleEl.textContent = 'All Items';
+          subtitleEl.textContent = 'Favorites are pinned to the top. Everything across your personal spaces, stored quietly in this browser.';
+          editBtn.classList.add('hidden');
+        } else {
+          const sp = state.spaces.find(s => s.id === activeSpaceId);
+          if (!sp) {
+            activeSpaceId = ALL_SPACE_ID;
+            return renderBanner();
+          }
+          banner.style.borderColor = `${sp.color}55`;
+          motifEl.innerHTML = getMotifSvg(sp.motif || 'stars', sp.color);
+          iconEl.textContent = sp.icon || '✦';
+          metaEl.textContent = 'Space';
+          titleEl.textContent = sp.name;
+          subtitleEl.textContent = sp.subtitle || 'A dedicated room for your conversations, references, and notes.';
+          editBtn.classList.remove('hidden');
+        }
+      }
+
+      function renderFilters() {
+        document.querySelectorAll('.filter-pill').forEach(btn => {
+          const isSelected = btn.dataset.filter === activeTypeFilter;
+          btn.className = `filter-pill px-3 py-1.5 rounded-full text-xs font-medium border transition ${
+            isSelected
+              ? 'bg-brass/20 border-brass/60 text-brass'
+              : 'bg-paper border-paperLine text-inkMuted hover:text-ink hover:border-paperLine/80'
+          }`;
+        });
+
+        const favBtn = document.getElementById('favOnlyBtn');
+        favBtn.className = `px-3 py-1.5 rounded-full text-xs font-medium border transition inline-flex items-center gap-1.5 ${
+          favoritesOnly
+            ? 'bg-brass text-desk border-brass'
+            : 'bg-paper border-paperLine text-inkMuted hover:text-brass hover:border-brass/40'
+        }`;
+      }
+
+      function getFilteredItems() {
+        const q = searchQuery.trim().toLowerCase();
+        let list = state.items.filter(item => {
+          if (activeSpaceId !== ALL_SPACE_ID && item.spaceId !== activeSpaceId) return false;
+          if (activeTypeFilter !== 'all' && item.type !== activeTypeFilter) return false;
+          if (favoritesOnly && !item.favorite) return false;
+          if (q) {
+            const hay = [
+              item.title,
+              item.notes,
+              item.url,
+              ...(item.tags || [])
+            ].join(' ').toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+
+        if (activeSpaceId === ALL_SPACE_ID) {
+          list = [...list].sort((a, b) => Number(b.favorite) - Number(a.favorite));
+        }
+        return list;
+      }
+
+      function renderItems() {
+        const container = document.getElementById('itemsContainer');
+        const list = getFilteredItems();
+        document.getElementById('resultsCount').textContent = `${list.length} ${list.length === 1 ? 'entry' : 'entries'}`;
+
+        if (list.length === 0) {
+          container.innerHTML = `
+            <div class="rounded-2xl border border-dashed border-paperLine bg-paper/40 p-10 text-center">
+              <p class="font-serif text-lg text-ink mb-1">Nothing here yet.</p>
+              <p class="text-xs text-inkMuted mb-4">Add a Gemini conversation link, a helpful resource, or a quick note to this view.</p>
+              <button type="button" onclick="document.getElementById('addItemMainBtn').click()"
+                class="px-4 py-2 rounded-xl bg-brass text-desk text-xs font-semibold hover:brightness-110 transition">Add your first entry</button>
+            </div>
+          `;
+          return;
+        }
+
+        const spaceMap = Object.fromEntries(state.spaces.map(s => [s.id, s]));
+
+        container.innerHTML = list.map((item, idx) => {
+          const sp = spaceMap[item.spaceId];
+          const typeBadge = item.type === 'chat'
+            ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono bg-celestial/15 text-celestial border border-celestial/30">✦ Gemini Chat</span>`
+            : item.type === 'resource'
+              ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono bg-brass/15 text-brass border border-brass/30">Resource</span>`
+              : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono bg-paperHover text-inkMuted border border-paperLine">Note</span>`;
+
+          const spaceBadge = (activeSpaceId === ALL_SPACE_ID && sp)
+            ? `<span class="inline-flex items-center gap-1 text-[11px] text-inkMuted"><span class="w-1.5 h-1.5 rounded-full" style="background:${escapeHtml(sp.color)}"></span>${escapeHtml(sp.name)}</span>`
+            : '';
+
+          const tagsHtml = (item.tags || []).filter(Boolean).map(t =>
+            `<button type="button" data-tag-click="${escapeHtml(t)}" class="font-mono text-[11px] text-inkFaint hover:text-brass transition">#${escapeHtml(t)}</button>`
+          ).join('');
+
+          const titleHtml = item.url
+            ? `<a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer" class="font-serif text-lg sm:text-xl font-medium text-ink hover:text-celestial transition inline-flex items-center gap-1.5 group">${escapeHtml(item.title)}<svg class="w-3.5 h-3.5 opacity-40 group-hover:opacity-100 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 17L17 7M7 7h10v10"/></svg></a>`
+            : `<h3 class="font-serif text-lg sm:text-xl font-medium text-ink">${escapeHtml(item.title)}</h3>`;
+
+          return `
+            <article class="animate-fade-up rounded-2xl bg-paper border border-paperLine hover:border-paperLine/90 p-4 sm:p-5 transition">
+              <div class="flex items-start justify-between gap-3">
+                <div class="min-w-0 flex-1 space-y-2">
+                  <div class="flex flex-wrap items-center gap-2">
+                    ${typeBadge}
+                    ${spaceBadge}
+                  </div>
+                  ${titleHtml}
+                  ${item.notes ? `<p class="text-sm text-inkMuted leading-relaxed whitespace-pre-line">${escapeHtml(item.notes)}</p>` : ''}
+                </div>
+
+                <!-- Card Quick Controls -->
+                <div class="flex flex-col sm:flex-row items-center gap-1 shrink-0">
+                  <button type="button" data-toggle-fav="${item.id}" title="Toggle favorite"
+                    class="p-2 rounded-lg transition ${item.favorite ? 'text-brass bg-brass/10' : 'text-inkFaint hover:text-brass hover:bg-paperHover'}">
+                    <span class="text-base leading-none">${item.favorite ? '★' : '☆'}</span>
+                  </button>
+                  <div class="flex sm:flex-row items-center gap-0.5">
+                    <button type="button" data-move-item="${item.id}" data-dir="-1" title="Move up" ${idx === 0 ? 'disabled' : ''}
+                      class="p-1.5 rounded-lg text-inkFaint hover:text-ink hover:bg-paperHover disabled:opacity-25 transition">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7"/></svg>
+                    </button>
+                    <button type="button" data-move-item="${item.id}" data-dir="1" title="Move down" ${idx === list.length - 1 ? 'disabled' : ''}
+                      class="p-1.5 rounded-lg text-inkFaint hover:text-ink hover:bg-paperHover disabled:opacity-25 transition">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="mt-4 pt-3 border-t border-paperLine/60 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-2.5">
+                  ${tagsHtml || '<span class="text-[11px] font-mono text-inkFaint/60">no tags</span>'}
+                </div>
+                <div class="flex items-center gap-3 text-xs">
+                  <span class="font-mono text-[11px] text-inkFaint hidden sm:inline">${formatDate(item.updatedAt || item.createdAt)}</span>
+                  <button type="button" data-edit-item="${item.id}" class="text-inkMuted hover:text-brass transition">Edit</button>
+                  <button type="button" data-delete-item="${item.id}" class="text-inkFaint hover:text-red-400 transition">Delete</button>
+                </div>
+              </div>
+            </article>
+          `;
+        }).join('');
+      }
+
+      // ---------------------------------------------------------------------
+      // MODALS
+      // ---------------------------------------------------------------------
+      function openModal(id) {
+        const el = document.getElementById(id);
+        el.classList.remove('hidden');
+        el.classList.add('flex');
+      }
+
+      function closeModal(id) {
+        const el = document.getElementById(id);
+        el.classList.add('hidden');
+        el.classList.remove('flex');
+      }
+
+      function openItemModal(item = null) {
+        const spaceSelect = document.getElementById('itemSpaceField');
+        spaceSelect.innerHTML = state.spaces.map(sp =>
+          `<option value="${sp.id}">${escapeHtml(sp.icon || '✦')} ${escapeHtml(sp.name)}</option>`
+        ).join('');
+
+        document.getElementById('itemModalTitle').textContent = item ? 'Edit Entry' : 'New Entry';
+        document.getElementById('itemIdField').value = item ? item.id : '';
+        document.getElementById('itemTypeField').value = item ? item.type : 'chat';
+        document.getElementById('itemSpaceField').value = item
+          ? item.spaceId
+          : (activeSpaceId !== ALL_SPACE_ID ? activeSpaceId : (state.spaces[0]?.id || ''));
+        document.getElementById('itemTitleField').value = item ? item.title : '';
+        document.getElementById('itemUrlField').value = item ? (item.url || '') : '';
+        document.getElementById('itemTagsField').value = item ? (item.tags || []).join(', ') : '';
+        document.getElementById('itemNotesField').value = item ? (item.notes || '') : '';
+        document.getElementById('itemFavField').checked = item ? Boolean(item.favorite) : false;
+
+        openModal('itemModal');
+        setTimeout(() => document.getElementById('itemTitleField').focus(), 60);
+      }
+
+      function renderColorPalette(selectedColor) {
+        const palette = document.getElementById('colorPalette');
+        document.getElementById('spaceColorField').value = selectedColor;
+        palette.innerHTML = ACCENT_PALETTE.map(c => `
+          <button type="button" data-pick-color="${c.value}" title="${c.name}"
+            class="w-8 h-8 rounded-full border-2 transition ${
+              c.value.toLowerCase() === selectedColor.toLowerCase() ? 'border-ink scale-110' : 'border-transparent opacity-80 hover:opacity-100'
+            }" style="background:${c.value}"></button>
+        `).join('');
+      }
+
+      function openSpaceModal(space = null) {
+        document.getElementById('spaceModalTitle').textContent = space ? 'Edit Space' : 'New Space';
+        document.getElementById('spaceIdField').value = space ? space.id : '';
+        document.getElementById('spaceIconField').value = space ? (space.icon || '✦') : '✦';
+        document.getElementById('spaceNameField').value = space ? space.name : '';
+        document.getElementById('spaceSubtitleField').value = space ? (space.subtitle || '') : '';
+        renderColorPalette(space ? space.color : '#e5a95c');
+
+        const delBtn = document.getElementById('deleteSpaceBtn');
+        if (space && state.spaces.length > 1) {
+          delBtn.classList.remove('hidden');
+        } else {
+          delBtn.classList.add('hidden');
+        }
+
+        openModal('spaceModal');
+        setTimeout(() => document.getElementById('spaceNameField').focus(), 60);
+      }
+
+      // ---------------------------------------------------------------------
+      // REORDER HELPERS
+      // ---------------------------------------------------------------------
+      function moveItemInState(itemId, dir) {
+        const visible = getFilteredItems();
+        const pos = visible.findIndex(i => i.id === itemId);
+        const swapPos = pos + dir;
+        if (pos < 0 || swapPos < 0 || swapPos >= visible.length) return;
+
+        const targetId = visible[swapPos].id;
+        const idxA = state.items.findIndex(i => i.id === itemId);
+        const idxB = state.items.findIndex(i => i.id === targetId);
+        if (idxA < 0 || idxB < 0) return;
+
+        const temp = state.items[idxA];
+        state.items[idxA] = state.items[idxB];
+        state.items[idxB] = temp;
+        saveState();
+        renderItems();
+      }
+
+      function moveSpaceInState(spaceId, dir) {
+        const idx = state.spaces.findIndex(s => s.id === spaceId);
+        const swapIdx = idx + dir;
+        if (idx < 0 || swapIdx < 0 || swapIdx >= state.spaces.length) return;
+
+        const temp = state.spaces[idx];
+        state.spaces[idx] = state.spaces[swapIdx];
+        state.spaces[swapIdx] = temp;
+        saveState();
+        renderSidebar();
+      }
+
+      // ---------------------------------------------------------------------
+      // MOBILE DRAWER
+      // ---------------------------------------------------------------------
+      const sidebar = document.getElementById('sidebar');
+      const backdrop = document.getElementById('sidebarBackdrop');
+
+      function openMobileDrawer() {
+        sidebar.classList.remove('-translate-x-full');
+        backdrop.classList.remove('hidden');
+      }
+      function closeMobileDrawer() {
+        sidebar.classList.add('-translate-x-full');
+        backdrop.classList.add('hidden');
+      }
+
+      document.getElementById('mobileMenuBtn').addEventListener('click', openMobileDrawer);
+      document.getElementById('closeSidebarBtn').addEventListener('click', closeMobileDrawer);
+      backdrop.addEventListener('click', closeMobileDrawer);
+
+      // ---------------------------------------------------------------------
+      // EVENT LISTENERS
+      // ---------------------------------------------------------------------
+      document.getElementById('spacesNav').addEventListener('click', e => {
+        const moveBtn = e.target.closest('[data-move-space]');
+        if (moveBtn) {
+          e.stopPropagation();
+          moveSpaceInState(moveBtn.dataset.moveSpace, Number(moveBtn.dataset.dir));
+          return;
+        }
+        const btn = e.target.closest('[data-select-space]');
+        if (btn) {
+          activeSpaceId = btn.dataset.selectSpace;
+          closeMobileDrawer();
+          renderAll();
+        }
+      });
+
+      document.getElementById('itemsContainer').addEventListener('click', e => {
+        const favBtn = e.target.closest('[data-toggle-fav]');
+        if (favBtn) {
+          const item = state.items.find(i => i.id === favBtn.dataset.toggleFav);
+          if (item) {
+            item.favorite = !item.favorite;
+            saveState();
+            renderAll();
+          }
+          return;
+        }
+
+        const moveBtn = e.target.closest('[data-move-item]');
+        if (moveBtn) {
+          moveItemInState(moveBtn.dataset.moveItem, Number(moveBtn.dataset.dir));
+          return;
+        }
+
+        const editBtn = e.target.closest('[data-edit-item]');
+        if (editBtn) {
+          const item = state.items.find(i => i.id === editBtn.dataset.editItem);
+          if (item) openItemModal(item);
+          return;
+        }
+
+        const delBtn = e.target.closest('[data-delete-item]');
+        if (delBtn) {
+          state.items = state.items.filter(i => i.id !== delBtn.dataset.deleteItem);
+          saveState();
+          renderAll();
+          showToast('Entry removed.');
+          return;
+        }
+
+        const tagBtn = e.target.closest('[data-tag-click]');
+        if (tagBtn) {
+          const tag = tagBtn.dataset.tagClick;
+          searchQuery = tag;
+          document.getElementById('searchInput').value = tag;
+          renderItems();
+        }
+      });
+
+      document.getElementById('searchInput').addEventListener('input', e => {
+        searchQuery = e.target.value;
+        renderItems();
+      });
+
+      document.querySelectorAll('.filter-pill').forEach(btn => {
+        btn.addEventListener('click', () => {
+          activeTypeFilter = btn.dataset.filter;
+          renderFilters();
+          renderItems();
+        });
+      });
+
+      document.getElementById('favOnlyBtn').addEventListener('click', () => {
+        favoritesOnly = !favoritesOnly;
+        renderFilters();
+        renderItems();
+      });
+
+      document.getElementById('addItemMainBtn').addEventListener('click', () => openItemModal(null));
+      document.getElementById('addItemSidebarBtn').addEventListener('click', () => {
+        closeMobileDrawer();
+        openItemModal(null);
+      });
+      document.getElementById('addSpaceBtn').addEventListener('click', () => openSpaceModal(null));
+      document.getElementById('editCurrentSpaceBtn').addEventListener('click', () => {
+        const sp = state.spaces.find(s => s.id === activeSpaceId);
+        if (sp) openSpaceModal(sp);
+      });
+      document.getElementById('openBackupModalBtn').addEventListener('click', () => {
+        closeMobileDrawer();
+        document.getElementById('importConfirmBox').classList.add('hidden');
+        openModal('backupModal');
+      });
+
+      document.querySelectorAll('[data-close-modal]').forEach(btn => {
+        btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
+      });
+
+      document.getElementById('colorPalette').addEventListener('click', e => {
+        const btn = e.target.closest('[data-pick-color]');
+        if (btn) renderColorPalette(btn.dataset.pickColor);
+      });
+
+      // Item Form Submit
+      document.getElementById('itemForm').addEventListener('submit', e => {
+        e.preventDefault();
+        const id = document.getElementById('itemIdField').value;
+        const type = document.getElementById('itemTypeField').value;
+        const spaceId = document.getElementById('itemSpaceField').value;
+        const title = document.getElementById('itemTitleField').value.trim();
+        const url = document.getElementById('itemUrlField').value.trim();
+        const tags = document.getElementById('itemTagsField').value
+          .split(',')
+          .map(t => t.trim().replace(/^#/, ''))
+          .filter(Boolean);
+        const notes = document.getElementById('itemNotesField').value.trim();
+        const favorite = document.getElementById('itemFavField').checked;
+        const now = new Date().toISOString();
+
+        if (!title) return;
+
+        if (id) {
+          const existing = state.items.find(i => i.id === id);
+          if (existing) {
+            Object.assign(existing, { type, spaceId, title, url, tags, notes, favorite, updatedAt: now });
+          }
+          showToast('Entry updated.');
+        } else {
+          state.items.unshift({
+            id: generateId('it'),
+            spaceId,
+            type,
+            title,
+            url,
+            tags,
+            notes,
+            favorite,
+            createdAt: now,
+            updatedAt: now
+          });
+          showToast('Entry saved locally.');
+        }
+
+        saveState();
+        closeModal('itemModal');
+        renderAll();
+      });
+
+      // Space Form Submit
+      document.getElementById('spaceForm').addEventListener('submit', e => {
+        e.preventDefault();
+        const id = document.getElementById('spaceIdField').value;
+        const icon = document.getElementById('spaceIconField').value.trim() || '✦';
+        const name = document.getElementById('spaceNameField').value.trim();
+        const subtitle = document.getElementById('spaceSubtitleField').value.trim();
+        const color = document.getElementById('spaceColorField').value || '#e5a95c';
+
+        if (!name) return;
+
+        if (id) {
+          const sp = state.spaces.find(s => s.id === id);
+          if (sp) Object.assign(sp, { icon, name, subtitle, color });
+          showToast('Space updated.');
+        } else {
+          const motifs = ['stars', 'lines', 'grid', 'rings', 'nodes'];
+          const newSpace = {
+            id: generateId('sp'),
+            icon,
+            name,
+            subtitle,
+            color,
+            motif: motifs[state.spaces.length % motifs.length]
+          };
+          state.spaces.push(newSpace);
+          activeSpaceId = newSpace.id;
+          showToast('Space created.');
+        }
+
+        saveState();
+        closeModal('spaceModal');
+        renderAll();
+      });
+
+      // Delete Space
+      document.getElementById('deleteSpaceBtn').addEventListener('click', () => {
+        const id = document.getElementById('spaceIdField').value;
+        if (!id || state.spaces.length <= 1) return;
+        state.spaces = state.spaces.filter(s => s.id !== id);
+        state.items = state.items.filter(i => i.spaceId !== id);
+        if (activeSpaceId === id) activeSpaceId = ALL_SPACE_ID;
+        saveState();
+        closeModal('spaceModal');
+        renderAll();
+        showToast('Space deleted.');
+      });
+
+      // Export JSON
+      document.getElementById('exportJsonBtn').addEventListener('click', () => {
+        const dateStamp = new Date().toISOString().slice(0, 10);
+        const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `gemini-home-base-backup-${dateStamp}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast('JSON backup exported.');
+      });
+
+      // Import JSON
+      document.getElementById('importJsonInput').addEventListener('change', e => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const parsed = JSON.parse(String(reader.result));
+            if (!Array.isArray(parsed.spaces) || !Array.isArray(parsed.items)) {
+              showToast('Invalid backup file format.', true);
+              return;
+            }
+            pendingImportData = parsed;
+            document.getElementById('importSummaryText').textContent =
+              `Found ${parsed.spaces.length} spaces and ${parsed.items.length} items. Merge with existing data or replace everything?`;
+            document.getElementById('importConfirmBox').classList.remove('hidden');
+          } catch {
+            showToast('Could not parse JSON file.', true);
+          } finally {
+            e.target.value = '';
+          }
+        };
+        reader.readAsText(file);
+      });
+
+      document.getElementById('importMergeBtn').addEventListener('click', () => {
+        if (!pendingImportData) return;
+        const existingSpaceIds = new Set(state.spaces.map(s => s.id));
+        const existingItemIds = new Set(state.items.map(i => i.id));
+        pendingImportData.spaces.forEach(sp => {
+          if (!existingSpaceIds.has(sp.id)) state.spaces.push(sp);
+        });
+        pendingImportData.items.forEach(it => {
+          if (!existingItemIds.has(it.id)) state.items.push(it);
+        });
+        pendingImportData = null;
+        saveState();
+        document.getElementById('importConfirmBox').classList.add('hidden');
+        closeModal('backupModal');
+        renderAll();
+        showToast('Backup merged.');
+      });
+
+      document.getElementById('importReplaceBtn').addEventListener('click', () => {
+        if (!pendingImportData) return;
+        state = {
+          version: SCHEMA_VERSION,
+          spaces: pendingImportData.spaces,
+          items: pendingImportData.items
+        };
+        activeSpaceId = ALL_SPACE_ID;
+        pendingImportData = null;
+        saveState();
+        document.getElementById('importConfirmBox').classList.add('hidden');
+        closeModal('backupModal');
+        renderAll();
+        showToast('Backup restored.');
+      });
+
+      document.getElementById('importCancelBtn').addEventListener('click', () => {
+        pendingImportData = null;
+        document.getElementById('importConfirmBox').classList.add('hidden');
+      });
+
+      document.getElementById('resetDemoBtn').addEventListener('click', () => {
+        state = createSeedData();
+        activeSpaceId = ALL_SPACE_ID;
+        saveState();
+        closeModal('backupModal');
+        renderAll();
+        showToast('Demo data restored.');
+      });
+
+      // Escape key closes modals
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape') {
+          ['itemModal', 'spaceModal', 'backupModal'].forEach(closeModal);
+          closeMobileDrawer();
+        }
+      });
+
+      // Initial render
+      renderAll();
+    })();
+  </script>
+</body>
+</html>
+```
