@@ -83,3 +83,14 @@ test('first sync cleanup preserves remotely occupied old spaces and removes only
  assert.equal(remote.state.items[0].title,'Remote note');
  assert.equal(b.storage.get('gemini_home_base_old_empty_spaces_synced_v1'),'true');
 });
+test('Deep Signal cartridges use actual entry counts and retain navigation',()=>{
+ const b=boot();
+ const cards=()=>b.all(b.get('content'),n=>n.className==='room');
+ assert.equal(cards().length,5);
+ assert.equal(b.all(cards()[0],n=>n.className==='cartridge-led occupied').length,0);
+ b.run("change(s=>s.items.push({id:'signal',room:'sp_notebook_writing',kind:'note',title:'Signal',note:'keep',tags:[],favorite:false,created:1,url:''}))");
+ assert.equal(b.all(cards()[0],n=>n.className==='cartridge-led occupied').length,1);
+ assert.match(cards()[0].attributes['aria-label'],/1 saved/);
+ cards()[0].handlers.click();assert.equal(b.run('view'),'sp_notebook_writing');
+ assert.equal(b.get('primaryNav').children.length,3);
+});

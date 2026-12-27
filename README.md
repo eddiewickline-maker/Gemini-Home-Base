@@ -16,3 +16,7 @@ Test: `node --test tests/home-base.test.cjs`.
 The notebook-space update adds Writing notes, House projects, Work notes, RX and diet, and Game Art to existing collections once, without renaming or deleting any older spaces or entries. Add notebook addresses as Project / workspace links. The spaces sync through the existing authorized Dixie sync flow; no vault or OAuth settings are changed.
 
 The cleanup update removes only unused, unrenamed original default spaces once, including at the next authorized vault reconciliation. Notebook spaces and all custom or occupied rooms remain. New installations start with the five notebook spaces.
+
+### Deep Signal skin
+
+The radio artwork, slow decorative radar sweep, and cartridge LEDs are local UI assets. A green cartridge LED indicates at least one saved entry; red indicates an empty space. The footer LED indicates whether Dixie is unlocked without a sync warning. The radar does not represent live network traffic. The underlying collection, migration, and sync protocol are unchanged.
