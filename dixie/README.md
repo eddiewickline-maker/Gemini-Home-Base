@@ -18,3 +18,46 @@ Home Base is opt-in: the key remains in memory, sync pauses on network failure, 
 ## Private connection diagnostics
 
 Open the Worker at /connection-status and enter the dashboard key. The report shows aggregate grant state, recent authorization-code exchange status and authenticated MCP method activity, without exposing credentials or vault contents. Detailed traces start with build 7; earlier grants may appear in aggregate counts. KV counts are eventually consistent and do not prove Gemini saved the app.
+
+## Field Service / GPT consultations
+
+The owner-authorized MCP endpoint exposes two additional tools. Existing owner
+OAuth grants can use them; the browser dashboard, Ghost Link service key, relay
+key, and anonymous requests cannot. The new `sp_field` (Field Service) vault
+space is seeded for new vaults and added to existing vaults without replacing
+cards or custom spaces. Dashboard writes preserve the space.
+
+**Activation:** In Cloudflare → Workers & Pages → dixie-flatline → Settings →
+Variables and Secrets, add an encrypted **Secret** named `OPENAI_API_KEY` with a
+project API key from https://platform.openai.com/api-keys. Never paste the key
+into chat, source code, GitHub, or a browser client. OpenAI API usage is billed
+separately from ChatGPT subscriptions; set appropriate project budget alerts.
+No OpenAI request is made if the secret is missing.
+
+Optional server variables:
+- `OPENAI_MODEL`: defaults to `gpt-6.1-terra`, a vision-capable Responses API model.
+  Choose a model available to your API project that supports images and background mode.
+- `GPT_DAILY_LIMIT`: defaults to 20 new submissions per UTC day (1–1000).
+  All owner-approved clients share the same atomic D1 counter; failed upstream
+  submissions count toward the limit. Polling does not count as a new submission.
+
+`ask_gpt` takes `question` (required, max 8,000 characters), `context` (required,
+max 24,000 characters, may be empty), and optional `images` (up to 4 raw base64
+JPEGs, 2 MiB decoded each; no URLs or data-URL prefixes). Submit only information
+you are authorized to send to the API. The tool uses the Responses API background
+mode, with a 40-second polling budget to leave room under the 45-second target.
+A completed result contains `status`, plain-text `answer`, and the actual
+`model`; an incomplete answer is explicitly marked. If the accepted request is
+still running, the tool returns `{"status":"pending","job_id":"..."}`.
+Call `get_gpt_answer` with that `job_id` to check again. The lookup expires after
+nine minutes and is bound to the owner's authentication epoch. If the initial
+API submission itself fails or times out before a provider ID is received, Dixie
+returns a sanitized error; it does not retry the paid submission automatically.
+
+D1 stores only the opaque job lookup, OpenAI response ID, expiry, owner auth
+epoch and daily count; no technical question, photo, answer or API key is saved
+in the vault. The API is called with `store:false`, but OpenAI background mode
+temporarily retains responses for polling (roughly ten minutes in the default
+window). Redact credentials, customer information and sensitive site identifiers
+before submitting. See https://developers.openai.com/api/docs/guides/background
+and https://developers.openai.com/api/docs/guides/your-data.
