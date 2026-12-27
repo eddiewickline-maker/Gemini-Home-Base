@@ -5,8 +5,8 @@
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#090c0e",
-  "theme_color": "#090c0e",
+  "background_color": "#100f16",
+  "theme_color": "#19121e",
   "icons": [
     {
       "src": "icon-192.png",
@@ -29,4 +29,3 @@
   ],
   "description": "Local-first conversation launcher, spaces and notebook."
 }
-
