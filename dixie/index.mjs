@@ -23,11 +23,12 @@ const authHandler={async fetch(req,env){
  const url=new URL(req.url);
  if(url.pathname!=='/authorize')return result({error:'Not found'},404);
  const oauth=env.OAUTH_PROVIDER;
+ let stage='start';
  try{
   if(req.method==='GET'){
-   const parsed=await oauth.parseAuthRequest(req),details=await oauth.describeConsent(parsed);
+   stage='parse-request';const parsed=await oauth.parseAuthRequest(req);stage='describe-client';const details=await oauth.describeConsent(parsed);
    if(details.scope.some(s=>s!==scope))return result({error:'Unsupported scope'},400);
-   const consent=await oauth.beginConsent(parsed);
+   stage='create-consent';const consent=await oauth.beginConsent(parsed);
    return new Response(page(details,consent.handle),{headers:securedHtml(consent.headers)});
   }
   if(req.method==='POST'){
@@ -38,14 +39,28 @@ const authHandler={async fetch(req,env){
    if((origin&&origin!=='null'&&origin!==url.origin)||(site&&!['same-origin','none'].includes(site)))return result({error:'Invalid origin'},403);
    const body=await req.text();if(body.length>4096)return result({error:'Invalid request'},400);
    const form=new URLSearchParams(body),handle=form.get('handle')??'';
-   if(form.get('decision')==='deny'){const denied=await oauth.denyConsent(req,handle);return new Response(null,{status:302,headers:denied.headers})}
+   if(form.get('decision')==='deny'){stage='deny-consent';const denied=await oauth.denyConsent(req,handle);return new Response(null,{status:302,headers:denied.headers})}
    if(form.get('decision')!=='approve'||!await same(form.get('key'),env.DIXIE_OWNER_KEY))return result({error:'Owner key incorrect. Return to Gemini and start authorization again.'},403);
-   const approved=await oauth.approveConsent(req,handle,{scope:[scope]});
-   const {redirectTo}=await oauth.completeAuthorization({request:approved.request,userId:'owner',metadata:{},scope:[scope],props:{userId:'owner',epoch:await epoch(env)}});
+   stage='verify-consent';const approved=await oauth.approveConsent(req,handle,{scope:[scope]});
+   stage='issue-code';const {redirectTo}=await oauth.completeAuthorization({request:approved.request,userId:'owner',metadata:{},scope:[scope],props:{userId:'owner',epoch:await epoch(env)}});
    approved.headers.set('Location',redirectTo);approved.headers.set('Cache-Control','no-store');return new Response(null,{status:302,headers:approved.headers});
   }
   return result({error:'Method not allowed'},405);
- }catch{return result({error:'Authorization request invalid or expired. Restart from Gemini.'},400)}
+ }catch(e){
+  // Report only a fixed diagnostic label, never the raw exception, input, cookie,
+  // redirect URL, key or OAuth code.
+  const detail=typeof e?.description==='string'?e.description:'';
+  const message=typeof e?.message==='string'?e.message:'';
+  let reason='unexpected';
+  if(detail==='This authorization was not started in this browser; start again')reason='browser-cookie-missing';
+  else if(detail==='This authorization belongs to a different browser session; start again')reason='browser-session-mismatch';
+  else if(detail==='This authorization expired or was already used; start again')reason='consent-not-found';
+  else if(detail==='Missing transaction handle')reason='missing-handle';
+  else if(detail==='Invalid redirect URI'||message.startsWith('Invalid redirect URI.'))reason='redirect-validation';
+  else if(['invalid_request','invalid_scope','unauthorized_client','unsupported_response_type','invalid_target'].includes(e?.code))reason=e.code;
+  const hint=reason==='browser-cookie-missing'||reason==='browser-session-mismatch'?'Start authorization in one Chrome tab, allowing cookies. Do not switch browsers or private sessions.':reason==='consent-not-found'?'Start a new authorization in Gemini and wait 60 seconds on Dixie before submitting.':'Restart authorization from Gemini.';
+  return result({error:'Authorization could not complete.',stage,reason,hint},400);
+ }
 }};
 const str=(n)=>z.string().max(n), title=z.string().min(1).max(500);
 const summary=i=>({id:i.id,room:i.room,kind:i.kind,title:i.title,url:i.url,tags:i.tags,favorite:i.favorite,updatedAt:i.updatedAt});
@@ -81,7 +96,7 @@ export default {async fetch(req,env={},ctx){
  const path=new URL(req.url).pathname;
  if(req.method==='GET'&&(path==='/'||path==='/health')){
   let database=false;try{database=!!(env.DB&&await env.DB.prepare('SELECT 1 AS ok').first())}catch{}
-  return result({service:'Dixie Flatline',status:ready(env)&&database?'ready-for-authorization':'setup-required',connected:false,database,oauthStorage:!!env.OAUTH_KV,ownerKey:configuredKey(env.DIXIE_OWNER_KEY),dashboardKey:configuredKey(env.DIXIE_DASHBOARD_KEY),message:'Health does not verify a Gemini connection.'});
+  return result({service:'Dixie Flatline',build:'auth-diagnostics-2',status:ready(env)&&database?'ready-for-authorization':'setup-required',connected:false,database,oauthStorage:!!env.OAUTH_KV,ownerKey:configuredKey(env.DIXIE_OWNER_KEY),dashboardKey:configuredKey(env.DIXIE_DASHBOARD_KEY),message:'Health does not verify a Gemini connection.'});
  }
  if(!ready(env))return result({error:'Private bridge is not configured yet.'},503);
  if(path==='/api/state')return dashboard(req,env);

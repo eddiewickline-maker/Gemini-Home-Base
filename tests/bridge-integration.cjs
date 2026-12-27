@@ -21,10 +21,10 @@ const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test
   assert.equal((await req('/authorize',form('wrong-key'))).status,403);
   assert.equal((await req('/authorize',form(owner,'https://foreign.example'))).status,403);
   assert.equal((await req('/authorize',form(owner,'null',cookie,'cross-site'))).status,403);
-  assert.equal((await req('/authorize',form(owner,'null',''))).status,400);
+  const noCookie=await read(await req('/authorize',form(owner,'null','')),400);assert.equal(noCookie.stage,'verify-consent');assert.equal(noCookie.reason,'browser-cookie-missing');
   assert.equal((await req('/authorize',form('wrong-key','null'))).status,403);
   const consent=await req('/authorize',form(owner,'null'));assert.equal(consent.status,302,await consent.clone().text());
-  assert.equal((await req('/authorize',form(owner,false))).status,400);
+  const reused=await read(await req('/authorize',form(owner,false)),400);assert.equal(reused.reason,'consent-not-found');
   const callback=new URL(consent.headers.get('Location'));assert.equal(callback.searchParams.get('state'),'teststate');
   const code=callback.searchParams.get('code');assert.ok(code);
   const token=await read(await req('/oauth/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'authorization_code',client_id:registered.client_id,code,redirect_uri:'https://example.com/callback',code_verifier:verifier,resource:origin+'/mcp'})}),200);
