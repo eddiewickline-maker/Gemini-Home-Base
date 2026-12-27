@@ -1,9 +1,9 @@
 const assert=require('node:assert/strict'),{createHash}=require('node:crypto');
 const {Miniflare,convertV4MiniflareOptions}=require('miniflare');
 const origin='https://127.0.0.1',dash='https://eddiewickline-maker.github.io';
-const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test-dashboard-key-only-0123456789-abcdef', relay='local-test-relay-key-only-0123456789-abcdef', chatgpt='local-test-chatgpt-key-only-0123456789-abcdef';
+const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test-dashboard-key-only-0123456789-abcdef', relay='local-test-relay-key-only-0123456789-abcdef', chatgpt='local-test-chatgpt-key-only-0123456789-abcdef',decision='local-test-decision-key-only-0123456789-abcdef';
 (async()=>{
- const mf=new Miniflare(convertV4MiniflareOptions({name:'test',modules:true,scriptPath:'.test-build/index.js',compatibilityDate:'2026-12-01',compatibilityFlags:['nodejs_compat'],d1Databases:['DB'],kvNamespaces:['OAUTH_KV'],bindings:{DIXIE_OWNER_KEY:owner,DIXIE_DASHBOARD_KEY:dashboard,DIXIE_RELAY_KEY:relay,DIXIE_CHATGPT_KEY:chatgpt,MCP_RESOURCE:origin+'/mcp'}}));
+ const mf=new Miniflare(convertV4MiniflareOptions({name:'test',modules:true,scriptPath:'.test-build/index.js',compatibilityDate:'2026-12-01',compatibilityFlags:['nodejs_compat'],d1Databases:['DB'],kvNamespaces:['OAUTH_KV'],bindings:{DIXIE_OWNER_KEY:owner,DIXIE_DASHBOARD_KEY:dashboard,DIXIE_RELAY_KEY:relay,DIXIE_CHATGPT_KEY:chatgpt,DIXIE_DECISION_KEY:decision,MCP_RESOURCE:origin+'/mcp'}}));
  const req=(p,o={})=>mf.dispatchFetch(origin+p,o);
  const post=(p,payload,headers={})=>req(p,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(payload)});
  const read=async(r,expected)=>{const body=await r.text();assert.equal(r.status,expected,body);return JSON.parse(body)};
@@ -50,11 +50,15 @@ const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test
   };
   const hello=await rpc('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'test',version:'1'}});
   assert.ok(hello.serverInfo);
-  const list=await rpc('tools/list',{});assert.equal(list.tools.length,9);
-  assert.ok(list.tools.some(t=>t.name==='ask_gpt'));assert.ok(list.tools.some(t=>t.name==='get_gpt_answer'));
-  const spaces=await rpc('tools/call',{name:'list_spaces',arguments:{}});assert.ok(JSON.parse(spaces.content[0].text).some(r=>r.id==='sp_field'&&r.name==='Field Service'));
-  const noKey=await rpc('tools/call',{name:'ask_gpt',arguments:{question:'Test',context:''}});assert.ok(noKey.isError);assert.match(noKey.content[0].text,/not configured/);
-  for(const key of [owner,dashboard,relay,chatgpt])assert.equal((await post('/mcp',{jsonrpc:'2.0',id:99,method:'tools/call',params:{name:'ask_gpt',arguments:{question:'Test',context:''}}},{...mcpHeaders,Authorization:'Bearer '+key})).status,401);
+  const expectedTools=['list_spaces','list_cards','get_card','add_card','update_card','send_transmission','list_transmissions','ask_gpt','get_gpt_answer'].sort();
+  const list=await rpc('tools/list',{});assert.deepEqual(list.tools.map(t=>t.name).sort(),expectedTools);
+  const spaces=await rpc('tools/call',{name:'list_spaces',arguments:{}});const rooms=JSON.parse(spaces.content[0].text);
+  assert.deepEqual(rooms.map(r=>r.id).sort(),['sp_fiction','sp_gamedev','sp_garage','sp_electronics','sp_vintage','sp_field'].sort());assert.equal(rooms.find(r=>r.id==='sp_field').name,'Field Service');
+  for(const params of [{name:'ask_gpt',arguments:{question:'Test',context:''}},{name:'get_gpt_answer',arguments:{job_id:'00000000-0000-4000-8000-000000000000'}}]){
+   const noKey=await rpc('tools/call',params);assert.ok(noKey.isError);assert.match(noKey.content[0].text,/not configured/);
+   for(const key of [owner,dashboard,relay,chatgpt,decision])assert.equal((await post('/mcp',{jsonrpc:'2.0',id:99,method:'tools/call',params},{...mcpHeaders,Authorization:'Bearer '+key})).status,401);
+   assert.equal((await post('/mcp',{jsonrpc:'2.0',id:99,method:'tools/call',params},{...mcpHeaders,Authorization:''})).status,401);
+  }
   const activity=await read(await req('/connection-status',statusForm(dashboard)),200);assert.ok(activity.mcpActivity.some(x=>x.method==='tools/list'&&x.http_status===200));
   const added=await rpc('tools/call',{name:'add_card',arguments:{room:'sp_fiction',kind:'note',title:'Local test note',note:'*Italics*'}});assert.ok(!added.isError,JSON.stringify(added));
   const card=JSON.parse(added.content[0].text);
@@ -88,7 +92,7 @@ const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test
   const claudeHeaders={...mcpHeaders,Authorization:'Bearer '+claudeToken.access_token};
   const claudeHello=await post('/mcp',{jsonrpc:'2.0',method:'initialize',id:1,params:{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'claude-test',version:'1'}}},claudeHeaders);assert.equal(claudeHello.status,200);await claudeHello.text();
   const claudeList=await post('/mcp',{jsonrpc:'2.0',method:'tools/list',id:2,params:{}},claudeHeaders);assert.equal(claudeList.status,200);
-  const claudeListBody=await claudeList.text();const claudeListJson=JSON.parse(claudeListBody.startsWith('{')?claudeListBody:claudeListBody.split('\n').find(x=>x.startsWith('data: ')).slice(6));assert.equal(claudeListJson.result.tools.length,9);
+  const claudeListBody=await claudeList.text();const claudeListJson=JSON.parse(claudeListBody.startsWith('{')?claudeListBody:claudeListBody.split('\n').find(x=>x.startsWith('data: ')).slice(6));assert.deepEqual(claudeListJson.result.tools.map(t=>t.name).sort(),expectedTools);
   const relayHeaders={Origin:dash,Authorization:'Bearer '+relay};
   assert.equal((await req('/api/transmissions',{headers:{Origin:dash}})).status,401);
   assert.equal((await req('/api/transmissions',{headers:apiHeaders})).status,401);
@@ -115,10 +119,33 @@ const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test
   const reply={callsign:'Dixie',project:'Ghost Deck',title:'Reply',message:'We read you, Claude.',kind:'decision'};
   assert.equal((await post(cgPath,{...reply,sender:'Claude'},cgHeaders)).status,400);
   assert.equal((await post(cgPath,{...reply,message:'x'.repeat(1001)},cgHeaders)).status,400);
-  const cgSent=await read(await post(cgPath,reply,cgHeaders),201);assert.equal(cgSent.sender,'ChatGPT');assert.equal(cgSent.title,'Reply');assert.equal(cgSent.platform,'ChatGPT');assert.equal(cgSent.callsign,'Dixie');assert.equal(cgSent.kind,'decision');
+  const cgSent=await read(await post(cgPath,reply,cgHeaders),201);assert.equal(cgSent.sender,'ChatGPT');assert.equal(cgSent.title,'Reply');assert.equal(cgSent.platform,'ChatGPT');assert.equal(cgSent.callsign,'Dixie');assert.equal(cgSent.kind,'decision');assert.equal(cgSent.status,'pending');assert.equal(cgSent.decidedAt,null);
   const relayAfterReply=await read(await req('/api/transmissions',{headers:relayHeaders}),200);assert.ok(relayAfterReply.items.some(x=>x.id===cgSent.id));
+  const dp='/api/transmissions/decision',dh={Origin:dash,Authorization:'Bearer '+decision};
+  const answer={id:cgSent.id,status:'approved',note:'One test update only.'};
+  assert.equal(relayAfterReply.pendingCount,1);assert.equal(relayAfterReply.pendingDecisions[0].id,cgSent.id);
+  assert.equal((await post(dp,answer,{...dh,Origin:'https://foreign.example'})).status,403);
+  assert.equal((await post(dp,answer,claudeHeaders)).status,403);
+  for(const key of [owner,dashboard,relay,chatgpt,claudeToken.access_token])assert.equal((await post(dp,answer,{Origin:dash,Authorization:'Bearer '+key})).status,401);
+  assert.equal((await req(cgPath,{headers:dh})).status,401);
+  assert.equal((await req('/api/transmissions',{headers:dh})).status,401);
+  assert.equal((await req('/api/state',{headers:dh})).status,401);
+  assert.equal((await post(cgPath,{...reply,status:'approved'},cgHeaders)).status,400);
+  assert.equal((await post(dp,{...answer,id:inbox.items[0].id},dh)).status,404);
+  assert.equal((await post(dp,{...answer,status:'pending'},dh)).status,400);
+  assert.equal((await post(dp,{...answer,note:'x'.repeat(501)},dh)).status,400);
+  assert.equal((await post(dp,{...answer,decidedAt:1},dh)).status,400);
+  const race=await Promise.all([post(dp,answer,dh),post(dp,{...answer,status:'denied'},dh)]);
+  assert.deepEqual(race.map(r=>r.status).sort(),[200,409]);
+  const winner=await read(race.find(r=>r.status===200),200);
+  assert.ok(['approved','denied'].includes(winner.item.status));assert.equal(winner.item.note,answer.note);assert.ok(winner.item.decidedAt>0);
+  assert.equal((await post(dp,answer,dh)).status,409);
+  const cgRead=await read(await req(cgPath,{headers:cgHeaders}),200);
+  assert.equal(cgRead.pendingCount,0);assert.equal(cgRead.items.find(x=>x.id===cgSent.id).status,winner.item.status);
+  const second=await read(await post(cgPath,{...reply,title:'Second decision'},cgHeaders),201);
+  const denied=await read(await post(dp,{id:second.id,status:'denied'},dh),200);assert.equal(denied.item.status,'denied');
   const claudeRead=await post('/mcp',{jsonrpc:'2.0',method:'tools/call',id:4,params:{name:'list_transmissions',arguments:{limit:50}}},claudeHeaders);
-  const crBody=await claudeRead.text();assert.equal(claudeRead.status,200,crBody);const crJson=JSON.parse(crBody.startsWith('{')?crBody:crBody.split('\n').find(x=>x.startsWith('data: ')).slice(6));assert.ok(JSON.parse(crJson.result.content[0].text).items.some(x=>x.id===cgSent.id));
+  const crBody=await claudeRead.text();assert.equal(claudeRead.status,200,crBody);const crJson=JSON.parse(crBody.startsWith('{')?crBody:crBody.split('\n').find(x=>x.startsWith('data: ')).slice(6));assert.equal(JSON.parse(crJson.result.content[0].text).items.find(x=>x.id===cgSent.id).status,winner.item.status);
   assert.deepEqual(await read(await req('/api/state',{headers:apiHeaders}),200),final);
   const db=await mf.getD1Database('DB');await db.prepare('INSERT INTO dixie_transmissions (id,sender,project,title,message,kind,createdAt) VALUES (?,?,?,?,?,?,?)').bind('legacy-test','Claude','','Old ping','Legacy','ping',1).run();
   const legacy=(await read(await req(cgPath,{headers:cgHeaders}),200)).items.find(x=>x.id==='legacy-test');assert.equal(legacy.platform,null);assert.equal(legacy.callsign,null);assert.equal(legacy.sender,'Claude');
