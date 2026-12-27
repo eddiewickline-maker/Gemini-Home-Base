@@ -18,7 +18,7 @@ const ready=env=>!!env.DB&&!!env.OAUTH_KV&&configuredKey(env.DIXIE_OWNER_KEY);
 function page(details,handle){
  return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dixie Flatline // authorize</title><style>body{font:16px system-ui;margin:32px auto;max-width:480px;padding:16px;background:#111815;color:#e5e8dc}h1{color:#d4ee79}input,button{font:inherit;padding:12px;box-sizing:border-box}input{width:100%;background:#202c26;color:white;border:1px solid #87998b}button{margin:12px 6px 0 0}p{overflow-wrap:anywhere}small{color:#aab8a8}</style><h1>Dixie Flatline</h1><p>Authorize <strong>'+escape(details.clientName)+'</strong> to read, add and update private vault cards and notes.</p><p>Redirect destination: <strong>'+escape(details.redirectHost)+'</strong></p>'+ (details.clientDomain?'<p>Client domain: '+escape(details.clientDomain)+'</p>':'<p><small>Client name is self-reported. Verify the destination before approving.</small></p>')+(details.redirectIsLoopback?'<p>Warning: a local program may receive this connection.</p>':'')+'<form method="post" action="/authorize"><input type="hidden" name="handle" value="'+escape(handle)+'"><label for="key">Owner key</label><input id="key" type="password" name="key" autocomplete="current-password"><button name="decision" value="approve">Authorize</button><button name="decision" value="deny" formnovalidate>Cancel</button></form></html>';
 }
-function securedHtml(h){h.set('Content-Type','text/html; charset=utf-8');h.set('Cache-Control','no-store');h.set('X-Content-Type-Options','nosniff');h.set('Referrer-Policy','no-referrer');h.set('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");return h}
+function securedHtml(h){h.set('Content-Type','text/html; charset=utf-8');h.set('Cache-Control','no-store');h.set('X-Content-Type-Options','nosniff');h.set('Referrer-Policy','strict-origin');h.set('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");return h}
 const authHandler={async fetch(req,env){
  const url=new URL(req.url);
  if(url.pathname!=='/authorize')return result({error:'Not found'},404);
@@ -31,7 +31,11 @@ const authHandler={async fetch(req,env){
    return new Response(page(details,consent.handle),{headers:securedHtml(consent.headers)});
   }
   if(req.method==='POST'){
-   if(req.headers.get('Origin')!==url.origin)return result({error:'Invalid origin'},403);
+   // Android/browser privacy contexts can suppress Origin or serialize it as null.
+   // Reject explicit foreign origins and cross-site fetch metadata. The provider
+   // still verifies its unguessable, browser-bound, expiring consent cookie/handle.
+   const origin=req.headers.get('Origin'),site=req.headers.get('Sec-Fetch-Site');
+   if((origin&&origin!=='null'&&origin!==url.origin)||(site&&!['same-origin','none'].includes(site)))return result({error:'Invalid origin'},403);
    const body=await req.text();if(body.length>4096)return result({error:'Invalid request'},400);
    const form=new URLSearchParams(body),handle=form.get('handle')??'';
    if(form.get('decision')==='deny'){const denied=await oauth.denyConsent(req,handle);return new Response(null,{status:302,headers:denied.headers})}

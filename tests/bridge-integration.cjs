@@ -17,9 +17,14 @@ const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test
   const query=new URLSearchParams({response_type:'code',client_id:registered.client_id,redirect_uri:'https://example.com/callback',code_challenge:challenge,code_challenge_method:'S256',state:'teststate',scope:'vault:access',resource:origin+'/mcp'});
   const auth=await req('/authorize?'+query);const html=await auth.text();assert.equal(auth.status,200,html);
   const handle=html.match(/name="handle" value="([^"]+)"/)[1],cookie=auth.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ');
-  const form=(key)=>({method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',Origin:origin,Cookie:cookie},body:new URLSearchParams({handle,key,decision:'approve'}),redirect:'manual'});
+  const form=(key,originHeader=origin,cookieHeader=cookie,site='same-origin')=>({method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',...(originHeader===false?{}:{Origin:originHeader}),...(cookieHeader?{Cookie:cookieHeader}:{}),...(site?{'Sec-Fetch-Site':site}:{})},body:new URLSearchParams({handle,key,decision:'approve'}),redirect:'manual'});
   assert.equal((await req('/authorize',form('wrong-key'))).status,403);
-  const consent=await req('/authorize',form(owner));assert.equal(consent.status,302,await consent.clone().text());
+  assert.equal((await req('/authorize',form(owner,'https://foreign.example'))).status,403);
+  assert.equal((await req('/authorize',form(owner,'null',cookie,'cross-site'))).status,403);
+  assert.equal((await req('/authorize',form(owner,'null',''))).status,400);
+  assert.equal((await req('/authorize',form('wrong-key','null'))).status,403);
+  const consent=await req('/authorize',form(owner,'null'));assert.equal(consent.status,302,await consent.clone().text());
+  assert.equal((await req('/authorize',form(owner,false))).status,400);
   const callback=new URL(consent.headers.get('Location'));assert.equal(callback.searchParams.get('state'),'teststate');
   const code=callback.searchParams.get('code');assert.ok(code);
   const token=await read(await req('/oauth/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'authorization_code',client_id:registered.client_id,code,redirect_uri:'https://example.com/callback',code_verifier:verifier,resource:origin+'/mcp'})}),200);
