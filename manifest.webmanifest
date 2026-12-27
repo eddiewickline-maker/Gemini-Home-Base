@@ -1,12 +1,12 @@
 {
   "id": "./",
-  "name": "Gemini Base",
+  "name": "Gemini Home Base",
   "short_name": "Gemini Base",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#000000",
-  "theme_color": "#000000",
+  "background_color": "#090c0e",
+  "theme_color": "#090c0e",
   "icons": [
     {
       "src": "icon-192.png",
@@ -26,5 +26,7 @@
       "type": "image/png",
       "purpose": "maskable"
     }
-  ]
+  ],
+  "description": "Local-first conversation launcher, spaces and notebook."
 }
+
