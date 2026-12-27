@@ -1,7 +1,7 @@
 const test=require('node:test'), assert=require('node:assert/strict'), fs=require('node:fs'), path=require('node:path'), vm=require('node:vm');
 const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8'), script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const KEY='gemini_home_base_v2', OLD='gemini_home_base_v1';
-function boot(entries={}){
+function boot(entries={},fetch=async()=>{throw Error("Unexpected network request")}){
  class Node{
  constructor(tag='div'){this.tag=tag;this.children=[];this.handlers={};this.dataset={};this.value='';this.textContent='';this.attributes={};this.maxLength=200000}
  addEventListener(t,f){this.handlers[t]=f} append(...c){this.children.push(...c)} replaceChildren(...c){this.children=[...c]} setAttribute(n,v){this.attributes[n]=v}
@@ -11,7 +11,7 @@ function boot(entries={}){
  }
  const elements=new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(x=>[x[1],new Node()]));
  const storage=new Map(Object.entries(entries).map(([k,v])=>[k,JSON.stringify(v)]));
- const context=vm.createContext({URL,crypto:globalThis.crypto,structuredClone,document:{getElementById:id=>elements.get(id),createElement:t=>new Node(t),querySelectorAll:()=>[]},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)},window:{addEventListener(){}},navigator:{clipboard:{writeText:async v=>{context.copied=v}}},location:{protocol:'https:'},setTimeout:()=>0,clearTimeout(){},confirm:()=>true});
+ const context=vm.createContext({URL,TextEncoder,fetch,crypto:globalThis.crypto,structuredClone,document:{getElementById:id=>elements.get(id),createElement:t=>new Node(t),querySelectorAll:()=>[],addEventListener(){},visibilityState:"visible"},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},window:{addEventListener(){}},navigator:{clipboard:{writeText:async v=>{context.copied=v}}},location:{protocol:'https:'},setTimeout:()=>0,setInterval:()=>0,clearTimeout(){},confirm:()=>true});
  vm.runInContext(script,context);
  return {run:s=>vm.runInContext(s,context),get:id=>elements.get(id),storage,all:(node,fn)=>{const a=[];function walk(n){if(fn(n))a.push(n);n.children.forEach(walk)}walk(node);return a}};
 }
@@ -25,3 +25,16 @@ test('preview only constructs text nodes, not executable markup',()=>{const b=bo
 test('backup merge preserves existing and changed incoming items without collisions',()=>{let b=boot({[OLD]:legacy});let original=json(b,'state'), incoming=structuredClone(original);incoming.items[0].note='Different content';let merged=json(b,'mergeBackup(state,'+JSON.stringify(incoming)+')');assert.equal(merged.rooms.length,1);assert.equal(merged.items.length,3);assert.equal(merged.items[0].note,'Private notes');assert.ok(merged.items.some(i=>i.note==='Different content'));assert.equal(new Set(merged.items.map(i=>i.id)).size,3);});
 test('corrupt existing data cannot be silently overwritten',()=>{let b=boot({[OLD]:{version:1,spaces:[],items:[]}});assert.equal(b.run('storageError'),true);assert.equal(b.run("change(s=>s.rooms.push({id:'new',name:'New',icon:'✦'}))"),false);assert.equal(b.storage.has(KEY),false);});
 
+
+
+test('Dixie sync merges first upload, pulls remote changes, and pauses on overlapping edits',async()=>{
+ let remote={revision:0,state:{version:2,rooms:[{id:'sp_fiction',name:'Literary Fiction',icon:'📖'}],items:[]}},calls=0, key='test-only-key-not-a-real-secret-000000';
+ let b=boot({},async(url,opts)=>{calls++;assert.match(url,/workers.dev\/api\/state$/);assert.equal(opts.headers.Authorization,'Bearer '+key);if(opts.method==='PUT'){let data=JSON.parse(opts.body);if(data.revision!==remote.revision)return {ok:false,status:409,json:async()=>({error:'Conflict'})};remote={revision:remote.revision+1,state:data.state}}return {ok:true,status:200,json:async()=>structuredClone(remote)}});
+ b.run("change(s=>s.items.push({id:'local',room:'sp_fiction',kind:'note',title:'Local note',note:'*keep*',tags:[],favorite:false,created:1,url:'',format:'markdown'}))");
+ assert.equal(calls,0);b.run("syncKey="+JSON.stringify(key));await b.run("syncVault(true)");assert.equal(remote.state.items[0].title,'Local note');
+ assert.ok(!Array.from(b.storage.values()).some(x=>x.includes(key)));
+ remote.state.items[0].title='Gemini edit';remote.revision++;await b.run("syncVault(true)");assert.equal(b.run("state.items[0].title"),'Gemini edit');
+ b.run("change(s=>s.items[0].title='Phone edit')");remote.state.items[0].title='Another Gemini edit';remote.revision++;
+ await b.run("syncVault(false)");assert.equal(b.run("state.items[0].title"),'Phone edit');assert.equal(remote.state.items[0].title,'Another Gemini edit');
+ await b.run("syncVault(true)");assert.equal(remote.state.items.length,2);assert.equal(b.run("state.items.length"),2);
+});

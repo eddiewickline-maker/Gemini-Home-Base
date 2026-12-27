@@ -2,9 +2,11 @@
   "name": "dixie-flatline",
   "main": "dixie/index.mjs",
   "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "preview_urls": false,
-  "observability": {
-    "enabled": false
-  }
+  "observability": {"enabled": false},
+  "vars": {"MCP_RESOURCE": "https://dixie-flatline.eddiewickline.workers.dev/mcp"},
+  "d1_databases": [{"binding":"DB","database_name":"dixie-vault","database_id":"8051842a-9b35-4d30-b5e9-0c1fcac73917"}],
+  "kv_namespaces": [{"binding":"OAUTH_KV"}]
 }

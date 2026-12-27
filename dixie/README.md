@@ -1,5 +1,16 @@
-# Dixie Flatline backend
+# Dixie Flatline
+Cloudflare Worker for the Gemini Home Base dashboard. D1 stores a revisioned single-owner vault; OAuth Provider uses KV. Public /health returns configuration status only. The existing GitHub Pages app remains local-first.
 
-Cloudflare Worker for Gemini Home Base. The initial Worker is a health-check-only, fail-closed scaffold. It does not expose cards, notes, authentication, or MCP tools yet. No personal data or credentials belong in this repository. The frontend remains on GitHub Pages.
+## Deploy
+Use the existing Cloudflare GitHub build with `npx wrangler deploy`. D1 is bound by its database ID and the OAuth KV namespace is auto-provisioned. In the Worker dashboard create two **Secret** variables, each with a distinct randomly generated value of at least 32 characters:
+- `DIXIE_OWNER_KEY`: enter only on the Dixie authorization page during Gemini OAuth consent.
+- `DIXIE_DASHBOARD_KEY`: enter only into Home Base's Dixie sync dialog.
 
-Deploy as a Worker named `dixie-flatline`, using `npx wrangler deploy` from the repository root. Leave preview builds disabled. Private storage and authentication must be provisioned and tested before enabling the connection or sending any real data.
+Never commit, share, or paste either key into chat. The worker returns 503 for private routes until D1, KV, and the owner key are configured. The dashboard API additionally requires its own key and exact dashboard origin. Rotate the owner key to invalidate old MCP grant access; rotate the dashboard key to invalidate browser access.
+
+MCP endpoint: https://dixie-flatline.eddiewickline.workers.dev/mcp. Streamable HTTP, OAuth authorization code + PKCE, registration, no public card data. Five tools: list spaces, list metadata, get card, add card, update card; no deletion tool. Consent allows the authorized client to read the vault including note text.
+
+Home Base is opt-in: the key remains in memory, sync pauses on network failure, and overlapping phone/server edits prompt a loss-avoiding merge. First upload shares the collection with the authorized Gemini connection. Export a local backup before enabling sync. The D1 vault is limited to 1 MB of JSON in this version.
+
+## Tests
+`npm test` validates data mutation; `npm run test:bridge` builds the Worker and runs an OAuth and MCP integration test in Miniflare against isolated local bindings, not production. No real secrets are used.

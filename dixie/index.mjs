@@ -1,9 +1,91 @@
-// Dixie Flatline: intentionally fail-closed until private storage and authentication are provisioned.
+import {OAuthProvider} from '@cloudflare/workers-oauth-provider';
+import {McpServer} from '@modelcontextprotocol/server';
+import {createMcpHandler} from 'agents/mcp/server';
+import {z} from 'zod';
+import {InputError,read,write,mutate,addItem,updateItem} from './store.mjs';
+
 const headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
-const result=(body,status=200)=>new Response(JSON.stringify(body),{status,headers});
-export default {async fetch(request){
- const path=new URL(request.url).pathname;
- if(request.method==='GET'&&(path==='/'||path==='/health'))return result({service:'Dixie Flatline',status:'setup-required',connected:false,message:'Worker deployed. Private database and authentication must be configured before connecting Gemini.'});
- if(path==='/mcp'||path.startsWith('/api/'))return result({error:'Private bridge is not configured yet.'},503);
- return result({error:'Not found'},404);
+const result=(body,status=200,extra={})=>new Response(JSON.stringify(body),{status,headers:{...headers,...extra}});
+const configuredKey=k=>typeof k==='string'&&k.length>=32&&k.length<=256;
+const hash=async s=>new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));
+async function same(a,b){if(typeof a!=='string'||typeof b!=='string'||a.length>1024)return false;const x=await hash(a),y=await hash(b);let d=0;for(let i=0;i<x.length;i++)d|=x[i]^y[i];return d===0}
+const epoch=async env=>Array.from(await hash('dixie-auth-v1:'+env.DIXIE_OWNER_KEY),x=>x.toString(16).padStart(2,'0')).join('');
+const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const scope='vault:access';
+const DASHBOARD_ORIGIN='https://eddiewickline-maker.github.io';
+const cors={'Access-Control-Allow-Origin':DASHBOARD_ORIGIN,'Access-Control-Allow-Methods':'GET, PUT, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type','Vary':'Origin'};
+const ready=env=>!!env.DB&&!!env.OAUTH_KV&&configuredKey(env.DIXIE_OWNER_KEY);
+function page(details,handle){
+ return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dixie Flatline // authorize</title><style>body{font:16px system-ui;margin:32px auto;max-width:480px;padding:16px;background:#111815;color:#e5e8dc}h1{color:#d4ee79}input,button{font:inherit;padding:12px;box-sizing:border-box}input{width:100%;background:#202c26;color:white;border:1px solid #87998b}button{margin:12px 6px 0 0}p{overflow-wrap:anywhere}small{color:#aab8a8}</style><h1>Dixie Flatline</h1><p>Authorize <strong>'+escape(details.clientName)+'</strong> to read, add and update private vault cards and notes.</p><p>Redirect destination: <strong>'+escape(details.redirectHost)+'</strong></p>'+ (details.clientDomain?'<p>Client domain: '+escape(details.clientDomain)+'</p>':'<p><small>Client name is self-reported. Verify the destination before approving.</small></p>')+(details.redirectIsLoopback?'<p>Warning: a local program may receive this connection.</p>':'')+'<form method="post" action="/authorize"><input type="hidden" name="handle" value="'+escape(handle)+'"><label for="key">Owner key</label><input id="key" type="password" name="key" autocomplete="current-password"><button name="decision" value="approve">Authorize</button><button name="decision" value="deny" formnovalidate>Cancel</button></form></html>';
+}
+function securedHtml(h){h.set('Content-Type','text/html; charset=utf-8');h.set('Cache-Control','no-store');h.set('X-Content-Type-Options','nosniff');h.set('Referrer-Policy','no-referrer');h.set('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");return h}
+const authHandler={async fetch(req,env){
+ const url=new URL(req.url);
+ if(url.pathname!=='/authorize')return result({error:'Not found'},404);
+ const oauth=env.OAUTH_PROVIDER;
+ try{
+  if(req.method==='GET'){
+   const parsed=await oauth.parseAuthRequest(req),details=await oauth.describeConsent(parsed);
+   if(details.scope.some(s=>s!==scope))return result({error:'Unsupported scope'},400);
+   const consent=await oauth.beginConsent(parsed);
+   return new Response(page(details,consent.handle),{headers:securedHtml(consent.headers)});
+  }
+  if(req.method==='POST'){
+   if(req.headers.get('Origin')!==url.origin)return result({error:'Invalid origin'},403);
+   const body=await req.text();if(body.length>4096)return result({error:'Invalid request'},400);
+   const form=new URLSearchParams(body),handle=form.get('handle')??'';
+   if(form.get('decision')==='deny'){const denied=await oauth.denyConsent(req,handle);return new Response(null,{status:302,headers:denied.headers})}
+   if(form.get('decision')!=='approve'||!await same(form.get('key'),env.DIXIE_OWNER_KEY))return result({error:'Owner key incorrect. Return to Gemini and start authorization again.'},403);
+   const approved=await oauth.approveConsent(req,handle,{scope:[scope]});
+   const {redirectTo}=await oauth.completeAuthorization({request:approved.request,userId:'owner',metadata:{},scope:[scope],props:{userId:'owner',epoch:await epoch(env)}});
+   approved.headers.set('Location',redirectTo);approved.headers.set('Cache-Control','no-store');return new Response(null,{status:302,headers:approved.headers});
+  }
+  return result({error:'Method not allowed'},405);
+ }catch{return result({error:'Authorization request invalid or expired. Restart from Gemini.'},400)}
+}};
+const str=(n)=>z.string().max(n), title=z.string().min(1).max(500);
+const summary=i=>({id:i.id,room:i.room,kind:i.kind,title:i.title,url:i.url,tags:i.tags,favorite:i.favorite,updatedAt:i.updatedAt});
+const payload=x=>({content:[{type:'text',text:JSON.stringify(x)}]});
+const tool=fn=>async args=>{try{return payload(await fn(args??{}))}catch(e){return {...payload({error:e instanceof InputError?e.message:'Vault operation failed. Try again later.'}),isError:true}}};
+function createServer(env){
+ const s=new McpServer({name:'Dixie Flatline',version:'0.2.0'});
+ s.registerTool('list_spaces',{description:'List the private vault spaces and their IDs.',annotations:{readOnlyHint:true}},tool(async()=> (await read(env.DB)).state.rooms));
+ s.registerTool('list_cards',{description:'List saved cards and notes, optionally search by title or tag. Returns metadata, not note contents.',inputSchema:z.object({room:str(100).optional(),query:str(300).optional(),limit:z.number().int().min(1).max(100).optional(),offset:z.number().int().min(0).optional()}),annotations:{readOnlyHint:true}},tool(async({room,query,limit=50,offset=0})=>{
+  const q=(query??'').toLowerCase(),items=(await read(env.DB)).state.items.filter(i=>(!room||i.room===room)&&(!q||[i.title,...i.tags].join(' ').toLowerCase().includes(q)));
+  return {total:items.length,items:items.slice(offset,offset+limit).map(summary)};
+ }));
+ s.registerTool('get_card',{description:'Read one specific saved card or note by ID, including the private note text.',inputSchema:z.object({id:str(100)}),annotations:{readOnlyHint:true}},tool(async({id})=>{const i=(await read(env.DB)).state.items.find(x=>x.id===id);if(!i)throw new InputError('Card or note not found.');return i}));
+ s.registerTool('add_card',{description:'Add a link, Gemini chat, project, or Markdown note that the owner explicitly requests. Use list_spaces to obtain the room ID. For chat/project/link provide the actual URL; do not invent one.',inputSchema:z.object({room:str(100),kind:z.enum(['chat','project','link','note']),title,url:str(4096).optional(),note:str(200000).optional(),tags:z.array(str(300)).max(200).optional(),favorite:z.boolean().optional()}),annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false}},tool(input=>mutate(env.DB,state=>addItem(state,input))));
+ s.registerTool('update_card',{description:'Update only specified fields on a card or note by ID, as requested by the owner. Omitted fields remain unchanged.',inputSchema:z.object({id:str(100),room:str(100).optional(),title:title.optional(),url:str(4096).optional(),note:str(200000).optional(),tags:z.array(str(300)).max(200).optional(),favorite:z.boolean().optional()}),annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:true}},tool(({id,...patch})=>mutate(env.DB,state=>updateItem(state,id,patch))));
+ return s;
+}
+async function dashboard(req,env){
+ if(req.headers.get('Origin')!==DASHBOARD_ORIGIN)return result({error:'Forbidden origin'},403);
+ if(req.method==='OPTIONS')return new Response(null,{status:204,headers:cors});
+ if(!configuredKey(env.DIXIE_DASHBOARD_KEY)||!await same(req.headers.get('Authorization'), 'Bearer '+env.DIXIE_DASHBOARD_KEY))return result({error:'Unauthorized'},401,cors);
+ try{
+  if(req.method==='GET')return result(await read(env.DB),200,cors);
+  if(req.method==='PUT'){
+   const body=await req.text();if(new TextEncoder().encode(body).length>1_050_000)return result({error:'Request too large'},413,cors);
+   const {revision,state}=JSON.parse(body);await read(env.DB);const saved=await write(env.DB,revision,state);
+   return saved?result(saved,200,cors):result({error:'Vault has changed. Pull the latest revision before saving.'},409,cors);
+  }
+  return result({error:'Method not allowed'},405,cors);
+ }catch(e){return result({error:e instanceof InputError?e.message:'Vault operation failed'},e instanceof InputError||e instanceof SyntaxError?400:503,cors)}
+}
+export default {async fetch(req,env={},ctx){
+ const path=new URL(req.url).pathname;
+ if(req.method==='GET'&&(path==='/'||path==='/health')){
+  let database=false;try{database=!!(env.DB&&await env.DB.prepare('SELECT 1 AS ok').first())}catch{}
+  return result({service:'Dixie Flatline',status:ready(env)&&database?'ready-for-authorization':'setup-required',connected:false,database,oauthStorage:!!env.OAUTH_KV,ownerKey:configuredKey(env.DIXIE_OWNER_KEY),dashboardKey:configuredKey(env.DIXIE_DASHBOARD_KEY),message:'Health does not verify a Gemini connection.'});
+ }
+ if(!ready(env))return result({error:'Private bridge is not configured yet.'},503);
+ if(path==='/api/state')return dashboard(req,env);
+ if(path.startsWith('/api/'))return result({error:'Not found'},404);
+ const provider=new OAuthProvider({apiRoute:'/mcp',apiHandler:{async fetch(request,env,ctx){
+   if(new URL(request.url).pathname!=='/mcp')return result({error:'Not found'},404);
+   if(ctx.props?.userId!=='owner'||!await same(ctx.props?.epoch,await epoch(env)))return result({error:'Authorization expired; reconnect Gemini.'},401);
+   return createMcpHandler(()=>createServer(env),{allowedHostnames:[new URL(env.MCP_RESOURCE).hostname]})(request,env,ctx);
+ }},defaultHandler:authHandler,authorizeEndpoint:'/authorize',tokenEndpoint:'/oauth/token',clientRegistrationEndpoint:'/oauth/register',scopesSupported:[scope],requiredScopes:[scope],resourceMetadata:{resource:env.MCP_RESOURCE},accessTokenTTL:1800,refreshTokenTTL:2592000});
+ return provider.fetch(req,env,ctx);
 }};

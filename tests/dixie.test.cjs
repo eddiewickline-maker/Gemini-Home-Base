@@ -1,2 +1,8 @@
 const test=require('node:test'),assert=require('node:assert/strict');
-test('unconfigured Dixie exposes no private bridge',async()=>{const {default:worker}=await import('../dixie/index.mjs');const health=await worker.fetch(new Request('https://worker.example/health'));assert.equal(health.status,200);assert.equal((await health.json()).connected,false);for(const path of ['/mcp','/api/cards','/api/notes']){const response=await worker.fetch(new Request('https://worker.example'+path,{method:'POST',body:'{}'}));assert.equal(response.status,503)}assert.equal((await worker.fetch(new Request('https://worker.example/unknown'))).status,404)});
+test('vault validates cards and preserves Markdown edits',async()=>{
+ const {defaults,validate,addItem,updateItem}=await import('../dixie/store.mjs');const state=defaults();
+ const saved=addItem(state,{room:'sp_fiction',title:'Idea',kind:'note',note:'*italic*'});assert.equal(saved.format,'markdown');
+ const updated=updateItem(state,saved.id,{title:'Changed'});assert.equal(updated.note,'*italic*');assert.equal(updated.title,'Changed');
+ assert.throws(()=>addItem(defaults(),{room:'missing',title:'Idea',kind:'note'}));assert.throws(()=>addItem(defaults(),{room:'sp_fiction',title:'Unsafe',kind:'link',url:'javascript:alert(1)'}));
+ assert.equal(validate(state).items.length,1);
+});
