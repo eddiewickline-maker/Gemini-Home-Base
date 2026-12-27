@@ -50,7 +50,15 @@ const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test
   };
   const hello=await rpc('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'test',version:'1'}});
   assert.ok(hello.serverInfo);
-  const list=await rpc('tools/list',{});assert.equal(list.tools.length,7);
+  const expectedTools=['list_spaces','list_cards','get_card','add_card','update_card','send_transmission','list_transmissions','ask_gpt','get_gpt_answer'].sort();
+  const list=await rpc('tools/list',{});assert.deepEqual(list.tools.map(t=>t.name).sort(),expectedTools);
+  const spaces=await rpc('tools/call',{name:'list_spaces',arguments:{}});const rooms=JSON.parse(spaces.content[0].text);
+  assert.deepEqual(rooms.map(r=>r.id).sort(),['sp_fiction','sp_gamedev','sp_garage','sp_electronics','sp_vintage','sp_field'].sort());assert.equal(rooms.find(r=>r.id==='sp_field').name,'Field Service');
+  for(const params of [{name:'ask_gpt',arguments:{question:'Test',context:''}},{name:'get_gpt_answer',arguments:{job_id:'00000000-0000-4000-8000-000000000000'}}]){
+   const noKey=await rpc('tools/call',params);assert.ok(noKey.isError);assert.match(noKey.content[0].text,/not configured/);
+   for(const key of [owner,dashboard,relay,chatgpt,decision])assert.equal((await post('/mcp',{jsonrpc:'2.0',id:99,method:'tools/call',params},{...mcpHeaders,Authorization:'Bearer '+key})).status,401);
+   assert.equal((await post('/mcp',{jsonrpc:'2.0',id:99,method:'tools/call',params},{...mcpHeaders,Authorization:''})).status,401);
+  }
   const activity=await read(await req('/connection-status',statusForm(dashboard)),200);assert.ok(activity.mcpActivity.some(x=>x.method==='tools/list'&&x.http_status===200));
   const added=await rpc('tools/call',{name:'add_card',arguments:{room:'sp_fiction',kind:'note',title:'Local test note',note:'*Italics*'}});assert.ok(!added.isError,JSON.stringify(added));
   const card=JSON.parse(added.content[0].text);
@@ -84,7 +92,7 @@ const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test
   const claudeHeaders={...mcpHeaders,Authorization:'Bearer '+claudeToken.access_token};
   const claudeHello=await post('/mcp',{jsonrpc:'2.0',method:'initialize',id:1,params:{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'claude-test',version:'1'}}},claudeHeaders);assert.equal(claudeHello.status,200);await claudeHello.text();
   const claudeList=await post('/mcp',{jsonrpc:'2.0',method:'tools/list',id:2,params:{}},claudeHeaders);assert.equal(claudeList.status,200);
-  const claudeListBody=await claudeList.text();const claudeListJson=JSON.parse(claudeListBody.startsWith('{')?claudeListBody:claudeListBody.split('\n').find(x=>x.startsWith('data: ')).slice(6));assert.equal(claudeListJson.result.tools.length,7);
+  const claudeListBody=await claudeList.text();const claudeListJson=JSON.parse(claudeListBody.startsWith('{')?claudeListBody:claudeListBody.split('\n').find(x=>x.startsWith('data: ')).slice(6));assert.deepEqual(claudeListJson.result.tools.map(t=>t.name).sort(),expectedTools);
   const relayHeaders={Origin:dash,Authorization:'Bearer '+relay};
   assert.equal((await req('/api/transmissions',{headers:{Origin:dash}})).status,401);
   assert.equal((await req('/api/transmissions',{headers:apiHeaders})).status,401);

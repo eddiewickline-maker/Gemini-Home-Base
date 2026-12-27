@@ -1,5 +1,6 @@
 const MAX_BYTES=1_000_000;
-export const defaults=()=>({version:2,rooms:[{id:'sp_fiction',name:'Literary Fiction',icon:'📖'},{id:'sp_gamedev',name:'2D Game Dev',icon:'🕹️'},{id:'sp_garage',name:'Garage & Repairs',icon:'🔧'},{id:'sp_electronics',name:"Kids' Electronics",icon:'⚡'},{id:'sp_vintage',name:'Vintage & Odds',icon:'🧭'}],items:[]});
+const fieldSpace=()=>({id:'sp_field',name:'Field Service',icon:'🛠️'});
+export const defaults=()=>({version:2,rooms:[{id:'sp_fiction',name:'Literary Fiction',icon:'📖'},{id:'sp_gamedev',name:'2D Game Dev',icon:'🕹️'},{id:'sp_garage',name:'Garage & Repairs',icon:'🔧'},{id:'sp_electronics',name:"Kids' Electronics",icon:'⚡'},{id:'sp_vintage',name:'Vintage & Odds',icon:'🧭'},fieldSpace()],items:[]});
 export class InputError extends Error {}
 const fail=m=>{throw new InputError(m)};
 const text=(x,n)=>typeof x==='string'&&x.length<=n;
@@ -23,6 +24,9 @@ export function validate(state){
 export async function init(db){
  await db.prepare('CREATE TABLE IF NOT EXISTS vault_state (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, state TEXT NOT NULL)').run();
  await db.prepare('INSERT OR IGNORE INTO vault_state (id, revision, state) VALUES (1, 0, ?)').bind(JSON.stringify(defaults())).run();
+ // Existing owner vaults receive the new space without replacing their cards,
+ // custom spaces, or concurrent edits. The revision advances only on insertion.
+ await db.prepare("UPDATE vault_state SET state=json_insert(state,'$.rooms[#]',json(?)), revision=revision+1 WHERE id=1 AND NOT EXISTS (SELECT 1 FROM json_each(vault_state.state,'$.rooms') WHERE json_extract(value,'$.id')='sp_field') AND json_array_length(state,'$.rooms')<200 AND length(CAST(json_insert(state,'$.rooms[#]',json(?)) AS BLOB))<=?").bind(JSON.stringify(fieldSpace()),JSON.stringify(fieldSpace()),MAX_BYTES).run();
 }
 export async function read(db){
  await init(db);
@@ -32,6 +36,7 @@ export async function read(db){
 export async function write(db,revision,state){
  if(!Number.isSafeInteger(revision)||revision<0)fail('Invalid revision.');
  const data=validate(state);
+ if(!data.rooms.some(r=>r.id==='sp_field')){data.rooms.push(fieldSpace());validate(data);}
  const result=await db.prepare('UPDATE vault_state SET state=?, revision=revision+1 WHERE id=1 AND revision=?').bind(JSON.stringify(data),revision).run();
  return result.meta.changes===1?{revision:revision+1,state:data}:null;
 }
