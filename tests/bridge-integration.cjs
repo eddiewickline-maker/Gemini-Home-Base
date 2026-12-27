@@ -1,9 +1,9 @@
 const assert=require('node:assert/strict'),{createHash}=require('node:crypto');
 const {Miniflare,convertV4MiniflareOptions}=require('miniflare');
 const origin='https://127.0.0.1',dash='https://eddiewickline-maker.github.io';
-const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test-dashboard-key-only-0123456789-abcdef';
+const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test-dashboard-key-only-0123456789-abcdef', relay='local-test-relay-key-only-0123456789-abcdef';
 (async()=>{
- const mf=new Miniflare(convertV4MiniflareOptions({name:'test',modules:true,scriptPath:'.test-build/index.js',compatibilityDate:'2026-12-01',compatibilityFlags:['nodejs_compat'],d1Databases:['DB'],kvNamespaces:['OAUTH_KV'],bindings:{DIXIE_OWNER_KEY:owner,DIXIE_DASHBOARD_KEY:dashboard,MCP_RESOURCE:origin+'/mcp'}}));
+ const mf=new Miniflare(convertV4MiniflareOptions({name:'test',modules:true,scriptPath:'.test-build/index.js',compatibilityDate:'2026-12-01',compatibilityFlags:['nodejs_compat'],d1Databases:['DB'],kvNamespaces:['OAUTH_KV'],bindings:{DIXIE_OWNER_KEY:owner,DIXIE_DASHBOARD_KEY:dashboard,DIXIE_RELAY_KEY:relay,MCP_RESOURCE:origin+'/mcp'}}));
  const req=(p,o={})=>mf.dispatchFetch(origin+p,o);
  const post=(p,payload,headers={})=>req(p,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(payload)});
  const read=async(r,expected)=>{const body=await r.text();assert.equal(r.status,expected,body);return JSON.parse(body)};
@@ -50,7 +50,7 @@ const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test
   };
   const hello=await rpc('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'test',version:'1'}});
   assert.ok(hello.serverInfo);
-  const list=await rpc('tools/list',{});assert.equal(list.tools.length,5);
+  const list=await rpc('tools/list',{});assert.equal(list.tools.length,7);
   const activity=await read(await req('/connection-status',statusForm(dashboard)),200);assert.ok(activity.mcpActivity.some(x=>x.method==='tools/list'&&x.http_status===200));
   const added=await rpc('tools/call',{name:'add_card',arguments:{room:'sp_fiction',kind:'note',title:'Local test note',note:'*Italics*'}});assert.ok(!added.isError,JSON.stringify(added));
   const card=JSON.parse(added.content[0].text);
@@ -84,7 +84,21 @@ const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test
   const claudeHeaders={...mcpHeaders,Authorization:'Bearer '+claudeToken.access_token};
   const claudeHello=await post('/mcp',{jsonrpc:'2.0',method:'initialize',id:1,params:{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'claude-test',version:'1'}}},claudeHeaders);assert.equal(claudeHello.status,200);await claudeHello.text();
   const claudeList=await post('/mcp',{jsonrpc:'2.0',method:'tools/list',id:2,params:{}},claudeHeaders);assert.equal(claudeList.status,200);
-  const claudeListBody=await claudeList.text();const claudeListJson=JSON.parse(claudeListBody.startsWith('{')?claudeListBody:claudeListBody.split('\n').find(x=>x.startsWith('data: ')).slice(6));assert.equal(claudeListJson.result.tools.length,5);
-  console.log('PASS: Gemini and Claude OAuth PKCE registration and consent, unauthorized rejection, authenticated MCP, vault persistence, revision conflict and shared dashboard state.');
+  const claudeListBody=await claudeList.text();const claudeListJson=JSON.parse(claudeListBody.startsWith('{')?claudeListBody:claudeListBody.split('\n').find(x=>x.startsWith('data: ')).slice(6));assert.equal(claudeListJson.result.tools.length,7);
+  const relayHeaders={Origin:dash,Authorization:'Bearer '+relay};
+  assert.equal((await req('/api/transmissions',{headers:{Origin:dash}})).status,401);
+  assert.equal((await req('/api/transmissions',{headers:apiHeaders})).status,401);
+  assert.equal((await req('/api/transmissions',{headers:{...relayHeaders,Origin:'https://foreign.example'}})).status,403);
+  assert.equal((await req('/api/state',{headers:relayHeaders})).status,401);
+  assert.equal((await req('/api/transmissions',{method:'PUT',headers:relayHeaders})).status,405);
+  assert.equal((await read(await req('/api/transmissions',{headers:relayHeaders}),200)).items.length,0);
+  const transmission=await post('/mcp',{jsonrpc:'2.0',method:'tools/call',id:3,params:{name:'send_transmission',arguments:{sender:'Claude',project:'Ghost Deck',title:'First ping',message:'Signal received.',kind:'ping'}}},claudeHeaders);
+  assert.equal(transmission.status,200);
+  const transmissionBody=await transmission.text();const transmissionJson=JSON.parse(transmissionBody.startsWith('{')?transmissionBody:transmissionBody.split('\n').find(x=>x.startsWith('data: ')).slice(6));assert.ok(!transmissionJson.result.isError);
+  const inbox=await read(await req('/api/transmissions',{headers:relayHeaders}),200);
+  assert.equal(inbox.items.length,1);assert.equal(inbox.items[0].message,'Signal received.');assert.equal(inbox.items[0].sender,'Claude');
+  const aiInbox=await rpc('tools/call',{name:'list_transmissions',arguments:{limit:1}});assert.equal(JSON.parse(aiInbox.content[0].text).items[0].id,inbox.items[0].id);
+  const vaultAfterPing=await read(await req('/api/state',{headers:apiHeaders}),200);assert.deepEqual(vaultAfterPing,final);
+  console.log('PASS: Ghost Deck relay isolation,  Gemini and Claude OAuth PKCE registration and consent, unauthorized rejection, authenticated MCP, vault persistence, revision conflict and shared dashboard state.');
  }finally{await mf.dispose()}
 })().catch(e=>{console.error(e);process.exitCode=1});
