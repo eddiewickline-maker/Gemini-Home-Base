@@ -250,16 +250,38 @@ async function relay(req,env){
  try{return result(await listTransmissions(env.DB),200,relayCors)}
  catch{return result({error:'Ghost Deck inbox unavailable'},503,relayCors)}
 }
+// Server-to-server bridge for the personal ChatGPT-hosted Ghost Link plugin.
+// Its credential cannot authorize OAuth, access notebook state, or unlock the browser relay.
+const chatgptInput=z.object({project:z.string().trim().max(100).optional(),title:z.string().trim().min(1).max(120),message:z.string().trim().min(1).max(1000),kind:z.enum(['ping','message','progress']).optional()}).strict();
+async function chatgptRelay(req,env){
+ if(req.method!=='GET'&&req.method!=='POST')return result({error:'Method not allowed'},405);
+ const key=env.DIXIE_CHATGPT_KEY;
+ if(!configuredKey(key)||await same(key,env.DIXIE_OWNER_KEY)||await same(key,env.DIXIE_DASHBOARD_KEY)||await same(key,env.DIXIE_RELAY_KEY))return result({error:'Ghost Link service key not configured or not distinct'},503);
+ if(!await same(req.headers.get('Authorization'),'Bearer '+key))return result({error:'Unauthorized'},401);
+ try{
+  if(req.method==='GET'){
+   const amount=new URL(req.url).searchParams.get('limit'),limit=amount===null?30:Number(amount);
+   if(!Number.isInteger(limit)||limit<1||limit>50)return result({error:'Invalid limit'},400);
+   return result(await listTransmissions(env.DB,limit));
+  }
+  const body=await req.text();
+  if(new TextEncoder().encode(body).length>8192)return result({error:'Request too large'},413);
+  const parsed=chatgptInput.safeParse(JSON.parse(body));
+  if(!parsed.success)return result({error:'Invalid transmission'},400);
+  return result(await sendTransmission(env.DB,{...parsed.data,sender:'ChatGPT'}),201);
+ }catch(e){return result({error:e instanceof SyntaxError?'Invalid transmission':'Ghost Link inbox unavailable'},e instanceof SyntaxError?400:503)}
+}
 export default {async fetch(req,env={},ctx){
  const path=new URL(req.url).pathname;
  if(req.method==='GET'&&(path==='/'||path==='/health')){
   let database=false;try{database=!!(env.DB&&await env.DB.prepare('SELECT 1 AS ok').first())}catch{}
-  return result({service:'Dixie Flatline',build:'ghost-relay-1',status:ready(env)&&database?'ready-for-authorization':'setup-required',connected:false,database,oauthStorage:!!env.OAUTH_KV,ownerKey:configuredKey(env.DIXIE_OWNER_KEY),dashboardKey:configuredKey(env.DIXIE_DASHBOARD_KEY),relayKey:configuredKey(env.DIXIE_RELAY_KEY),message:'Health does not verify a Gemini connection.'});
+  return result({service:'Dixie Flatline',build:'ghost-link-1',status:ready(env)&&database?'ready-for-authorization':'setup-required',connected:false,database,oauthStorage:!!env.OAUTH_KV,ownerKey:configuredKey(env.DIXIE_OWNER_KEY),dashboardKey:configuredKey(env.DIXIE_DASHBOARD_KEY),relayKey:configuredKey(env.DIXIE_RELAY_KEY),chatgptKey:configuredKey(env.DIXIE_CHATGPT_KEY),message:'Health does not verify a Gemini connection.'});
  }
  if(!ready(env))return result({error:'Private bridge is not configured yet.'},503);
  if(path==='/connection-status')return connectionStatus(req,env);
  if(path==='/api/state')return dashboard(req,env);
  if(path==='/api/transmissions')return relay(req,env);
+ if(path==='/api/chatgpt/transmissions')return chatgptRelay(req,env);
  if(path.startsWith('/api/'))return result({error:'Not found'},404);
  const provider=new OAuthProvider({apiRoute:'/mcp',apiHandler:{async fetch(request,env,ctx){
    if(new URL(request.url).pathname!=='/mcp')return result({error:'Not found'},404);
