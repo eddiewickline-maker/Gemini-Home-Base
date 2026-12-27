@@ -8,7 +8,7 @@ Use the existing Cloudflare GitHub build with `npx wrangler deploy`. D1 is bound
 
 Never commit, share, or paste either key into chat. The worker returns 503 for private routes until D1, KV, and the owner key are configured. The dashboard API additionally requires its own key and exact dashboard origin. Rotate the owner key to invalidate old MCP grant access; rotate the dashboard key to invalidate browser access.
 
-MCP endpoint: https://dixie-flatline.eddiewickline.workers.dev/mcp. Streamable HTTP, OAuth authorization code + PKCE, registration, no public card data. Five tools: list spaces, list metadata, get card, add card, update card; no deletion tool. Consent allows the authorized client to read the vault including note text.
+MCP endpoint: https://dixie-flatline.eddiewickline.workers.dev/mcp. Streamable HTTP, OAuth authorization code + PKCE, registration, no public card data. Five tools: list spaces, list metadata, get card, add card, update card; no deletion tool. Consent allows the authorized client to read the vault including note text. Authorization callbacks are restricted to the official Google Connected Apps redirect hosts and S256 PKCE. Each consent form includes a random, ten-minute, atomically consumed proof stored in D1; a browser cookie is used when available, and mobile browsers that suppress it must still present the one-time form proof and fresh owner key.
 
 Home Base is opt-in: the key remains in memory, sync pauses on network failure, and overlapping phone/server edits prompt a loss-avoiding merge. First upload shares the collection with the authorized Gemini connection. Export a local backup before enabling sync. The D1 vault is limited to 1 MB of JSON in this version.
 
