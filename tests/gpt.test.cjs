@@ -102,7 +102,7 @@ export default {async fetch(request,env){
  }catch(e){return Response.json({error:e.message},{status:500})}
 }};
 `);
-  mf=new Miniflare(convertV4MiniflareOptions({name:'gpt-runtime-test',modules:true,scriptPath:path.join(dir,'entry.mjs'),compatibilityDate:'2026-12-01',compatibilityFlags:['nodejs_compat'],d1Databases:['DB'],bindings:{OPENAI_API_KEY:key}}));
+  mf=new Miniflare(convertV4MiniflareOptions({name:'gpt-runtime-test',modules:['entry.mjs','gpt.mjs','store.mjs'].map(name=>({type:'ESModule',path:path.join(dir,name),contents:fs.readFileSync(path.join(dir,name),'utf8')})),compatibilityDate:'2026-12-01',compatibilityFlags:['nodejs_compat'],d1Databases:['DB'],bindings:{OPENAI_API_KEY:key}}));
   const result=await mf.dispatchFetch('https://127.0.0.1/');
   const body=await result.json();assert.equal(result.status,200,JSON.stringify(body));
   assert.equal(body.answer,'Runtime check passed.');
