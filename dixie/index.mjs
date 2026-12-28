@@ -1,3 +1,4 @@
+import {voiceRoute} from './voice.mjs';
 import {OAuthProvider} from '@cloudflare/workers-oauth-provider';
 import {McpServer} from '@modelcontextprotocol/server';
 import {createMcpHandler} from 'agents/mcp/server';
@@ -255,13 +256,17 @@ async function relay(req,env){
 }
 // Dedicated owner-only decision endpoint. The existing relay key stays read-only.
 const decisionInput=z.object({id:z.string().uuid(),status:z.enum(['approved','denied']),note:z.string().trim().max(500).optional()}).strict();
+async function validDecisionKey(env){
+ const key=env.DIXIE_DECISION_KEY;
+ return !(!configuredKey(key)||await same(key,env.DIXIE_OWNER_KEY)||await same(key,env.DIXIE_DASHBOARD_KEY)||await same(key,env.DIXIE_RELAY_KEY)||await same(key,env.DIXIE_CHATGPT_KEY)||await same(key,env.OPENAI_API_KEY));
+}
 async function decisions(req,env){
  const decisionCors={...cors,'Access-Control-Allow-Methods':'POST, OPTIONS'};
  if(req.headers.get('Origin')!==DASHBOARD_ORIGIN)return result({error:'Forbidden origin'},403);
  if(req.method==='OPTIONS')return new Response(null,{status:204,headers:decisionCors});
  if(req.method!=='POST')return result({error:'Method not allowed'},405,decisionCors);
  const key=env.DIXIE_DECISION_KEY;
- if(!configuredKey(key)||await same(key,env.DIXIE_OWNER_KEY)||await same(key,env.DIXIE_DASHBOARD_KEY)||await same(key,env.DIXIE_RELAY_KEY)||await same(key,env.DIXIE_CHATGPT_KEY))return result({error:'Decision key not configured or not distinct'},503,decisionCors);
+ if(!await validDecisionKey(env))return result({error:'Decision key not configured or not distinct'},503,decisionCors);
  if(!await same(req.headers.get('Authorization'),'Bearer '+key))return result({error:'Unauthorized'},401,decisionCors);
  try{
   const body=await req.text();
@@ -302,6 +307,7 @@ export default {async fetch(req,env={},ctx){
  if(!ready(env))return result({error:'Private bridge is not configured yet.'},503);
  if(path==='/connection-status')return connectionStatus(req,env);
  if(path==='/api/state')return dashboard(req,env);
+ if(path==='/api/voice')return voiceRoute(req,env,DASHBOARD_ORIGIN,async key=>await validDecisionKey(env)&&await same(key,env.DIXIE_DECISION_KEY));
  if(path==='/api/transmissions')return relay(req,env);
  if(path==='/api/transmissions/decision')return decisions(req,env);
  if(path==='/api/chatgpt/transmissions')return chatgptRelay(req,env);

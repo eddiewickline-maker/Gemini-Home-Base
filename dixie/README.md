@@ -61,3 +61,21 @@ temporarily retains responses for polling (roughly ten minutes in the default
 window). Redact credentials, customer information and sensitive site identifiers
 before submitting. See https://developers.openai.com/api/docs/guides/background
 and https://developers.openai.com/api/docs/guides/your-data.
+
+## Ghost Deck live voice trial
+
+The top VOICE switch connects to /api/voice over WSS from the dashboard
+origin. Approve each paid session with the existing DIXIE_DECISION_KEY.
+The read-only relay key cannot start calls. No new secret or manual
+migration is required. OPENAI_API_KEY remains on the Worker. Voice and
+Field Service draw from the same API account. There is no inbox, tool,
+saved chat or notebook access in the voice session.
+
+D1 keeps a single UTC day, count and cooldown row. Two authorized starts
+per UTC day, 140 seconds apart, including upstream failures. The Worker
+disconnects after 120 seconds or 30 seconds idle. Six responses including
+the greeting, at most 384 output tokens each. The 10 cent estimate per
+call uses reported token totals at uncached audio prices plus headroom
+for the next response. It is a guardrail, not a guaranteed billing ceiling.
+Audio is relayed to OpenAI. The Worker does not store audio or transcripts.
+Run npm test for the simulated provider and local D1 checks.
