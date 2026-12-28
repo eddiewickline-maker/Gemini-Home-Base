@@ -24,7 +24,7 @@ test('GPT immediate answer, persistent owner job, daily limit, and expiry',async
  let clock=Date.UTC(2026,11,27),calls=0,polls=0,finished=false;
  const fetcher=async(url,opts)=>{
   assert.equal(opts.headers.Authorization,'Bearer '+key);
-  assert.equal(opts.redirect,'error');
+  assert.equal(opts.redirect,'manual');
   if(opts.method==='POST'){
    calls++;const body=JSON.parse(opts.body);assert.equal(body.background,true);assert.equal(body.store,false);
    assert.equal(body.model,'gpt-6.1-terra');assert.equal(body.input[0].content[1].type,'input_image');
@@ -68,4 +68,43 @@ test('Field Service appears once in fresh and legacy saved vaults without losing
  const edit=structuredClone(migrated.state);edit.rooms=edit.rooms.filter(r=>r.id!=='sp_field');
  const saved=await write(db,6,edit);assert.ok(saved.state.rooms.some(r=>r.id==='sp_field'));
  sql.close();
+});
+
+test('GPT rejects upstream redirects without following them or exposing the destination',async()=>{
+ const {askGpt}=await import('../dixie/gpt.mjs');const {db,sql}=localDb();
+ let calls=0;
+ const fetcher=async(url,opts)=>{
+  calls++;assert.equal(url,'https://api.openai.com/v1/responses');assert.equal(opts.redirect,'manual');
+  return new Response(null,{status:307,headers:{Location:'https://untrusted.example/secret'}});
+ };
+ await assert.rejects(askGpt({DB:db,OPENAI_API_KEY:key},'owner',input,{fetcher}),e=>e.message==='GPT API returned an unexpected redirect.');
+ assert.equal(calls,1);sql.close();
+});
+test('GPT fetch options work under the deployed Worker compatibility date',async()=>{
+ const {Miniflare,convertV4MiniflareOptions}=require('miniflare');
+ const fs=require('node:fs'),path=require('node:path');
+ const dir=fs.mkdtempSync(path.join(process.cwd(),'.dixie-gpt-runtime-'));
+ let mf;
+ try{
+  for(const name of ['gpt.mjs','store.mjs'])fs.copyFileSync(path.join(__dirname,'../dixie',name),path.join(dir,name));
+  fs.writeFileSync(path.join(dir,'entry.mjs'),`
+import {askGpt} from './gpt.mjs';
+export default {async fetch(request,env){
+ try{
+  const result=await askGpt(env,'test-owner',{question:'Test',context:''},{fetcher:async(url,opts)=>{
+   // Construct the native workerd Request, not a Node fetch mock. On the
+   // deployed compatibility date, redirect:'error' throws here.
+   const outbound=new Request(url,opts);
+   if(outbound.redirect!=='manual')throw Error('Unsafe redirect mode');
+   return Response.json({id:'resp_runtime',status:'completed',model:'test-model',output:[{type:'message',content:[{type:'output_text',text:'Runtime check passed.'}]}]});
+  }});
+  return Response.json(result);
+ }catch(e){return Response.json({error:e.message},{status:500})}
+}};
+`);
+  mf=new Miniflare(convertV4MiniflareOptions({name:'gpt-runtime-test',modules:['entry.mjs','gpt.mjs','store.mjs'].map(name=>({type:'ESModule',path:path.join(dir,name),contents:fs.readFileSync(path.join(dir,name),'utf8')})),compatibilityDate:'2026-12-01',compatibilityFlags:['nodejs_compat'],d1Databases:['DB'],bindings:{OPENAI_API_KEY:key}}));
+  const result=await mf.dispatchFetch('https://127.0.0.1/');
+  const body=await result.json();assert.equal(result.status,200,JSON.stringify(body));
+  assert.equal(body.answer,'Runtime check passed.');
+ }finally{if(mf)await mf.dispose();fs.rmSync(dir,{recursive:true,force:true})}
 });
