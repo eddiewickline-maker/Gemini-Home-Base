@@ -38,7 +38,10 @@ async function request(cfg,fetcher,method,id,body,ms){
  const url=id?URL_BASE+'/'+encodeURIComponent(id):URL_BASE;
  let r;
  try{
-  r=await fetcher(url,{method,headers:{Authorization:'Bearer '+cfg.key,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(Math.max(1,ms))});
+  r=await fetcher(url,{method,headers:{Authorization:'Bearer '+cfg.key,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),redirect:'manual',signal:AbortSignal.timeout(Math.max(1,ms))});
+  // Older Workers compatibility dates reject redirect:'error' before sending.
+  // Manual mode never forwards our Authorization header; fail closed on every 3xx.
+  if(r.status>=300&&r.status<400)throw new InputError('GPT API returned an unexpected redirect.');
   if(!r.ok){
    if(r.status===404&&method==='GET')throw new InputError('GPT job has expired or is no longer available.');
    if(r.status===401||r.status===403)throw new InputError('GPT API authorization failed. Check the Worker secret and project access.');
