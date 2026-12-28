@@ -82,8 +82,8 @@ test('GPT rejects upstream redirects without following them or exposing the dest
 });
 test('GPT fetch options work under the deployed Worker compatibility date',async()=>{
  const {Miniflare,convertV4MiniflareOptions}=require('miniflare');
- const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dixie-gpt-runtime-'));
+ const fs=require('node:fs'),path=require('node:path');
+ const dir=fs.mkdtempSync(path.join(process.cwd(),'.dixie-gpt-runtime-'));
  let mf;
  try{
   for(const name of ['gpt.mjs','store.mjs'])fs.copyFileSync(path.join(__dirname,'../dixie',name),path.join(dir,name));
