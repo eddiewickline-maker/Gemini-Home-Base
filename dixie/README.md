@@ -71,8 +71,10 @@ migration is required. OPENAI_API_KEY remains on the Worker. Voice and
 Field Service draw from the same API account. There is no inbox, tool,
 saved chat or notebook access in the voice session.
 
-D1 keeps a single UTC day, count and cooldown row. Two authorized starts
-per UTC day, 140 seconds apart, including upstream failures. The Worker
+D1 keeps a single UTC day, count and cooldown row. Two calls per UTC day. One active lease, released on disconnect or after
+140 seconds following an unclean shutdown. Calls closed before any response
+request return their slot on cleanup. No paid greeting. Manual mode disables
+VAD and only commits buffered audio when the user taps Send. The Worker
 disconnects after 120 seconds or 30 seconds idle. Six responses including
 the greeting, at most 384 output tokens each. The 10 cent estimate per
 call uses reported token totals at uncached audio prices plus headroom

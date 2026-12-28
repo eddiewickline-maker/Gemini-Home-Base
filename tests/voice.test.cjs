@@ -27,11 +27,12 @@ test('D1 serializes starts, applies cooldown and rolls over by UTC day',async()=
  assert.equal(await reserve(db,300000),false);
  assert.equal(await reserve(db,86400000),true);
 });
-async function setup(ok=true){
- const {bridge}=await import('../dixie/voice.mjs'),{db}=localDb(),deck=new Socket(),ai=new Socket();
- bridge(deck,{DB:db,OPENAI_API_KEY:'mock'},async()=>ok,async(url,opts)=>{assert.equal(opts.redirect,'manual');ai.connected=true;return {webSocket:ai}});
+async function setup(ok=true,manual=false,db=localDb().db){
+ const {bridge}=await import('../dixie/voice.mjs'),deck=new Socket(),ai=new Socket();
+ bridge(deck,{DB:db,OPENAI_API_KEY:'mock'},async()=>ok,async(url,opts)=>{assert.equal(opts.redirect,'manual');ai.connected=true;return {webSocket:ai}},manual);
  deck.recv('mock approval');await tick();
- if(ok){assert.equal(ai.last().session.audio.input.turn_detection.create_response,false);ai.event('session.updated')}
+ if(deck.closed)return {deck,ai};if(ok){assert.equal(ai.last().session.audio.input.turn_detection?.create_response,manual?undefined:false);ai.event('session.updated')}
+ if(ok&&!manual)ai.event('input_audio_buffer.committed');
  return {deck,ai};
 }
 test('wrong origin and wrong approval never connect',async()=>{
@@ -70,7 +71,7 @@ test('silence and time limit close both sockets',async t=>{
 test('workerd WebSocket pair streams a simulated round trip with local D1',async()=>{
  const {Miniflare,convertV4MiniflareOptions}=require('miniflare');
  const src=require('node:fs').readFileSync(require('node:path').join(__dirname,'../dixie/voice.mjs'),'utf8');
- const script=src.replace('connect=fetch','connect=simulated')+`
+ const script=src.replace('authorize,fetch,new URL','authorize,simulated,new URL')+`
  async function simulated(url,opts){
   const request=new Request(url,opts);
   if(request.redirect!=='manual'||request.headers.get('Authorization')!=='Bearer mock')throw Error();
@@ -79,6 +80,7 @@ test('workerd WebSocket pair streams a simulated round trip with local D1',async
   server.addEventListener('message',({data})=>{
    const msg=JSON.parse(data);
    if(msg.type==='session.update')server.send(JSON.stringify({type:'session.updated'}));
+   if(msg.type==='input_audio_buffer.append')server.send(JSON.stringify({type:'input_audio_buffer.committed'}));
    if(msg.type==='input_audio_buffer.append')server.send(JSON.stringify({type:'response.output_audio.delta',item_id:'one',delta:msg.audio}));
   });
   return {webSocket:client};
@@ -101,4 +103,27 @@ test('workerd WebSocket pair streams a simulated round trip with local D1',async
   });
   ws.close();
  }finally{await mf.dispose()}
+});
+test('silent hangup releases lease, two real calls then daily limit',async()=>{
+ const {db}=localDb();
+ const a=await setup(true,true,db);
+ assert.equal(a.ai.last().type,'session.update');
+ const active=await setup(true,true,db);
+ assert.equal(active.deck.closed,'occupied');
+ a.deck.dispatchEvent(new Event('close'));await tick();
+ for(let i=0;i<2;i++){
+  const {ai,deck}=await setup(true,true,db);
+  deck.recv('commit');assert.equal(deck.sent.at(-1),'short');
+  for(let j=0;j<8;j++)deck.recv(new ArrayBuffer(1920));
+  deck.recv('commit');assert.equal(deck.sent.at(-1),'silent');
+  for(let j=0;j<8;j++)deck.recv(new Int16Array(960).fill(700).buffer);
+  assert.equal(deck.sent.at(-1),'receiving');
+  deck.recv('commit');assert.equal(ai.last().type,'input_audio_buffer.commit');
+  ai.event('input_audio_buffer.committed');assert.equal(ai.last().type,'response.create');
+  assert.equal(deck.sent.at(-1),'thinking');
+  deck.dispatchEvent(new Event('close'));await tick();
+ }
+ const {bridge}=await import('../dixie/voice.mjs'),deck=new Socket();
+ bridge(deck,{DB:db},async()=>true,async()=>{throw Error()});
+ deck.recv('mock approval');await tick();assert.equal(deck.closed,'daily');
 });

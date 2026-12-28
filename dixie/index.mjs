@@ -307,7 +307,7 @@ export default {async fetch(req,env={},ctx){
  if(!ready(env))return result({error:'Private bridge is not configured yet.'},503);
  if(path==='/connection-status')return connectionStatus(req,env);
  if(path==='/api/state')return dashboard(req,env);
- if(path==='/api/voice')return voiceRoute(req,env,DASHBOARD_ORIGIN,async key=>await validDecisionKey(env)&&await same(key,env.DIXIE_DECISION_KEY));
+ if(path==='/api/voice')return voiceRoute(req,env,DASHBOARD_ORIGIN,async key=>await validDecisionKey(env)&&await same(key,env.DIXIE_DECISION_KEY),ctx);
  if(path==='/api/transmissions')return relay(req,env);
  if(path==='/api/transmissions/decision')return decisions(req,env);
  if(path==='/api/chatgpt/transmissions')return chatgptRelay(req,env);
