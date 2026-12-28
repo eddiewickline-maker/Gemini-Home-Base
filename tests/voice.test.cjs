@@ -4,7 +4,7 @@ function localDb(){
  const sql=new DatabaseSync(':memory:');
  const db={withSession:()=>db,prepare(query){
   const stmt=sql.prepare(query);let args=[];
-  return {bind(...values){args=values;return this},async run(){return {meta:{changes:Number(stmt.run(...args).changes)}}},async first(){return stmt.get(...args)||null}};
+  return {bind(...values){args=values;return this},async run(){return {meta:{changes:Number(stmt.run(...args).changes)}}},async all(){return {results:stmt.all(...args)}},async first(){return stmt.get(...args)||null}};
  }};
  return {db,sql};
 }
@@ -126,4 +126,59 @@ test('silent hangup releases lease, two real calls then daily limit',async()=>{
  const {bridge}=await import('../dixie/voice.mjs'),deck=new Socket();
  bridge(deck,{DB:db},async()=>true,async()=>{throw Error()});
  deck.recv('mock approval');await tick();assert.equal(deck.closed,'daily');
+});
+
+test('private log orders late transcripts, supports resume, forget, deletion and opt-out',async()=>{
+ const {bridge,voiceRoute}=await import('../dixie/voice.mjs'),{db}=localDb();
+ const origin='https://deck.test',auth=async k=>k==='mock';
+ async function request(action,extra={},key='mock'){
+  return voiceRoute(new Request('https://worker.test/api/voice',{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+key},body:JSON.stringify({action,...extra})}),{DB:db},origin,auth);
+ }
+ assert.equal((await request('read',{},'relay')).status,401);
+ assert.equal((await request('memory',{text:'x'.repeat(501)})).status,400);
+ assert.equal((await (await request('memory',{text:'Remember the Foundry'})).json()).memory,'Remember the Foundry');
+ async function start(opts){
+  const ai=new Socket(),deck=new Socket();deck.readyState=1;
+  bridge(deck,{DB:db,OPENAI_API_KEY:'mock'},auth,async()=>({webSocket:ai}),true);
+  deck.recv('v3 '+JSON.stringify({key:'mock',...opts}));await tick();
+  return {deck,ai};
+ }
+ const {deck,ai}=await start({save:true,memory:true});
+ assert.equal(ai.last().session.audio.input.transcription.model,'gpt-transcribe');
+ ai.event('session.updated');assert.match(ai.sent.at(-1),/Remember the Foundry/);
+ ai.event('input_audio_buffer.committed',{item_id:'first'});
+ ai.event('response.created');
+ ai.event('response.output_audio_transcript.done',{transcript:'Hello Ed'});
+ ai.event('response.done',{response:{status:'completed',usage:{input_tokens:300,output_tokens:100}}});
+ ai.event('conversation.item.input_audio_transcription.completed',{item_id:'first',transcript:'Hello Dixie'});
+ await tick();
+ assert.ok(deck.sent.at(-1).startsWith('record '));
+ deck.dispatchEvent(new Event('close'));await tick();
+ const {calls}=await (await request('read')).json();
+ assert.deepEqual(calls[0].lines.map(x=>x.text),['Hello Dixie','Hello Ed']);
+ const next=await start({resume:calls[0].id,save:false,memory:false});
+ assert.equal(next.ai.last().session.audio.input.transcription,undefined);
+ next.ai.event('session.updated');
+ assert.match(next.ai.sent.at(-1),/Hello Dixie/);
+ assert.doesNotMatch(next.ai.sent.at(-1),/Remember the Foundry/);
+ next.deck.dispatchEvent(new Event('close'));await tick();
+ assert.equal((await (await request('delete',{id:calls[0].id})).json()).calls.length,0);
+ assert.equal((await (await request('memory',{text:''})).json()).memory,'');
+});
+
+test('rotation preserves memory and keeps the 20 most recent calls',async()=>{
+ const {bridge,voiceRoute}=await import('../dixie/voice.mjs'),{db,sql}=localDb();
+ const origin='https://deck.test';
+ const query=async data=>(await voiceRoute(new Request('https://worker.test/api/voice',{method:'POST',headers:{Origin:origin,Authorization:'Bearer mock'},body:JSON.stringify(data)}),{DB:db},origin,async k=>k==='mock')).json();
+ await query({action:'memory',text:'Keep this'});
+ for(let i=1;i<=20;i++)sql.prepare('INSERT INTO voice_log VALUES (?,?,?)').run(String(i),i,'[]');
+ const deck=new Socket(),ai=new Socket();
+ bridge(deck,{DB:db,OPENAI_API_KEY:'mock'},async()=>true,async()=>({webSocket:ai}));
+ deck.recv('v3 '+JSON.stringify({key:'mock',save:true}));await tick();
+ ai.event('session.updated');
+ ai.event('input_audio_buffer.committed',{item_id:'clip'});
+ await tick();deck.dispatchEvent(new Event('close'));await tick();
+ const {calls,memory}=await query({action:'read'});
+ assert.equal(memory,'Keep this');assert.equal(calls.length,20);
+ assert.equal(calls.at(-1).id,'2');
 });
