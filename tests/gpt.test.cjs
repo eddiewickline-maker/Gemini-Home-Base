@@ -108,3 +108,49 @@ export default {async fetch(request,env){
   assert.equal(body.answer,'Runtime check passed.');
  }finally{if(mf)await mf.dispose();fs.rmSync(dir,{recursive:true,force:true})}
 });
+
+test('GPT reports recognized billing, model, quota and provider failure codes without raw messages',async()=>{
+ const {askGpt}=await import('../dixie/gpt.mjs');const {db,sql}=localDb();
+ const env={DB:db,OPENAI_API_KEY:key};
+ const examples=[
+  [429,'credit_balance_exhausted','credit balance exhausted'],
+  [429,'insufficient_quota','quota unavailable'],
+  [429,'project_spend_limit_exceeded','project spending limit'],
+  [429,'rate_limit_exceeded','request or token rate limit'],
+  [404,'model_not_found','model unavailable'],
+  [401,'invalid_api_key','rejected the API key'],
+  [200,'server_error','internal generation error'],
+  [200,'invalid_prompt','rejected the prompt'],
+  [200,'data_residency_mismatch','data residency settings'],
+  [200,'rate_limit_exceeded','request or token rate limit']
+ ];
+ for(const [status,code,expected] of examples){
+  const error={code,message:'private request '+key+' '+input.question};
+  const fetcher=async()=>new Response(JSON.stringify(status===200?{...response('failed'),error}:{error}),{status});
+  await assert.rejects(askGpt(env,'owner',input,{fetcher}),e=>e.message.includes(expected)&&e.message.includes('('+code+')')&&!e.message.includes(key)&&!e.message.includes(input.question));
+ }
+ sql.close();
+});
+test('GPT reports safe unknown, cancelled and incomplete failures without leaking unrecognized provider fields',async()=>{
+ const {askGpt}=await import('../dixie/gpt.mjs');const {db,sql}=localDb();const env={DB:db,OPENAI_API_KEY:key};
+ const cases=[
+  [200,{...response('failed'),error:{code:key,message:input.question}},/no recognized error code/],
+  [429,{error:{code:key,message:input.question}},/HTTP 429 without a recognized code/],
+  [200,response('cancelled'),/cancelled before completion/],
+  [200,{...response('incomplete'),incomplete_details:{reason:'max_output_tokens'}},/max_output_tokens/],
+  [200,{...response('incomplete'),incomplete_details:{reason:key}},/unknown/],
+  [200,{...response(key)},/unrecognized job status/]
+ ];
+ for(const [status,body,expected] of cases)await assert.rejects(askGpt(env,'owner',input,{fetcher:async()=>new Response(JSON.stringify(body),{status})}),e=>expected.test(e.message)&&!e.message.includes(key)&&!e.message.includes(input.question));
+ sql.close();
+});
+test('GPT reports permanent polling failures and terminal job errors on retrieval',async()=>{
+ const {askGpt,getGptAnswer}=await import('../dixie/gpt.mjs');const {db,sql}=localDb();
+ const env={DB:db,OPENAI_API_KEY:key};let clock=Date.UTC(2026,11,27);
+ const deps={now:()=>clock,wait:async ms=>{clock+=ms},waitMs:5000};
+ const billed=async(url,opts)=>opts.method==='POST'?json(response('queued')):new Response(JSON.stringify({error:{code:'credit_balance_exhausted',message:key}}),{status:429});
+ await assert.rejects(askGpt(env,'owner',input,{...deps,fetcher:billed}),/credit_balance_exhausted/);
+ const job=await askGpt(env,'owner',input,{...deps,waitMs:0,fetcher:async()=>json(response('queued'))});
+ await assert.rejects(getGptAnswer(env,'owner',job.job_id,{...deps,fetcher:async()=>json({...response('failed'),error:{code:'server_error',message:key}})}),e=>e.message.includes('(server_error)')&&!e.message.includes(key));
+ sql.close();
+});
