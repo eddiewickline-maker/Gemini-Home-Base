@@ -81,3 +81,38 @@ call uses reported token totals at uncached audio prices plus headroom
 for the next response. It is a guardrail, not a guaranteed billing ceiling.
 Audio is relayed to OpenAI. The Worker does not store audio or transcripts.
 Run npm test for the simulated provider and local D1 checks.
+
+## Ghost Deck native Android inbox (read-only)
+The Android launcher may use a dedicated native HTTPS client to read the existing
+Dixie inbox. The browser relay and Ghost Link service routes remain unchanged.
+
+- URL: `https://dixie-flatline.eddiewickline.workers.dev/api/android/transmissions`
+- Method: GET only; optional `?limit=1` through `?limit=50` (default 30).
+- Header: `Authorization: Bearer <existing DIXIE_RELAY_KEY>` (a placeholder,
+  never a literal or embedded credential). Do not send Origin or Sec-Fetch-Site.
+  The route does not grant CORS access; native clients do not need it. The
+  bearer is the authentication boundary, not the absence of an Origin header.
+- Success (200): same JSON as the browser inbox: `items`, `pendingDecisions`,
+  `pendingCount`. Each message includes id, sender, platform, callsign,
+  project, title, message, kind, createdAt (Unix milliseconds), status,
+  decidedAt, note. Older rows may have nullable platform/callsign. Callsigns
+  and projects are self-reported. Treat all message text/links as untrusted.
+- 400 invalid limit; 401 absent/wrong credential; 403 browser request;
+  405 unsupported method; 503 unconfigured or temporarily unavailable.
+  All responses are non-cacheable. Do not treat failures as an empty inbox.
+
+Use the existing separate read-only relay secret, configured by the owner in
+Cloudflare. It must not match owner, dashboard, Ghost Link, decision or OpenAI
+credentials. Never commit it or pass it through an AI chat. The Android app
+should accept the key locally and protect it with Android Keystore-backed
+storage, offer Lock/Forget, and keep it out of WebView storage, logs, and
+backups. Native HTTPS requests should have a hard-coded host/path, no redirects,
+no cookies, a bounded response size and timeout. Reject untrusted message links;
+do not execute content. Keep all general WebView network access blocked.
+Refresh on manual PING and when returning to the home screen, and only poll
+while visible if needed. No background service required.
+
+This route has no send, decision, vault or paid voice capability, and makes
+no OpenAI calls. Existing browser decision workflows remain separate. No new
+Cloudflare secret or migration is required when the existing read-only key
+is already valid. Deployment is required before Android can use the route.

@@ -100,6 +100,20 @@ const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test
   assert.equal((await req('/api/state',{headers:relayHeaders})).status,401);
   assert.equal((await req('/api/transmissions',{method:'PUT',headers:relayHeaders})).status,405);
   assert.equal((await read(await req('/api/transmissions',{headers:relayHeaders}),200)).items.length,0);
+  // Native route accepts only the inbox key, GET and no browser headers.
+  const androidPath='/api/android/transmissions', androidHeaders={Authorization:'Bearer '+relay};
+  assert.equal((await req(androidPath)).status,401);
+  for(const key of [owner,dashboard,chatgpt,decision,claudeToken.access_token])assert.equal((await req(androidPath,{headers:{Authorization:'Bearer '+key}})).status,401);
+  for(const method of ['POST','PUT','DELETE','OPTIONS','HEAD'])assert.equal((await req(androidPath,{method,headers:androidHeaders})).status,405);
+  for(const Origin of [dash,'https://appassets.androidplatform.net','null','https://foreign.example'])assert.equal((await req(androidPath,{headers:{...androidHeaders,Origin}})).status,403);
+  assert.equal((await req(androidPath,{headers:{...androidHeaders,'Sec-Fetch-Site':'same-origin'}})).status,403);
+  for(const q of ['0','51','1.2','abc',''])assert.equal((await req(androidPath+'?limit='+q,{headers:androidHeaders})).status,400);
+  assert.equal((await req(androidPath+'?limit=1&limit=2',{headers:androidHeaders})).status,400);
+  const emptyAndroid=await req(androidPath,{headers:androidHeaders});
+  assert.equal(emptyAndroid.headers.get('Access-Control-Allow-Origin'),null);
+  assert.equal(emptyAndroid.headers.get('Cache-Control'),'no-store');
+  assert.deepEqual(await read(emptyAndroid,200),{items:[],pendingDecisions:[],pendingCount:0});
+  assert.equal((await req('/api/transmissions',{headers:androidHeaders})).status,403);
   const transmission=await post('/mcp',{jsonrpc:'2.0',method:'tools/call',id:3,params:{name:'send_transmission',arguments:{sender:'ChatGPT',callsign:'Night Watch',project:'Ghost Deck',title:'First ping',message:'Signal received.',kind:'ping'}}},claudeHeaders);
   assert.equal(transmission.status,200);
   const transmissionBody=await transmission.text();const transmissionJson=JSON.parse(transmissionBody.startsWith('{')?transmissionBody:transmissionBody.split('\n').find(x=>x.startsWith('data: ')).slice(6));assert.ok(!transmissionJson.result.isError);
@@ -121,6 +135,11 @@ const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test
   assert.equal((await post(cgPath,{...reply,message:'x'.repeat(1001)},cgHeaders)).status,400);
   const cgSent=await read(await post(cgPath,reply,cgHeaders),201);assert.equal(cgSent.sender,'ChatGPT');assert.equal(cgSent.title,'Reply');assert.equal(cgSent.platform,'ChatGPT');assert.equal(cgSent.callsign,'Dixie');assert.equal(cgSent.kind,'decision');assert.equal(cgSent.status,'pending');assert.equal(cgSent.decidedAt,null);
   const relayAfterReply=await read(await req('/api/transmissions',{headers:relayHeaders}),200);assert.ok(relayAfterReply.items.some(x=>x.id===cgSent.id));
+  const androidFull=await read(await req(androidPath,{headers:androidHeaders}),200);
+  assert.deepEqual(androidFull,relayAfterReply);
+  const androidLimited=await read(await req(androidPath+'?limit=1',{headers:androidHeaders}),200);
+  assert.equal(androidLimited.items.length,1);assert.equal(androidLimited.items[0].id,androidFull.items[0].id);
+  assert.equal(androidLimited.pendingCount,1);
   const dp='/api/transmissions/decision',dh={Origin:dash,Authorization:'Bearer '+decision};
   const answer={id:cgSent.id,status:'approved',note:'One test update only.'};
   assert.equal(relayAfterReply.pendingCount,1);assert.equal(relayAfterReply.pendingDecisions[0].id,cgSent.id);
