@@ -7,6 +7,7 @@ import {InputError,read,write,mutate,addItem,updateItem} from './store.mjs';
 import {callbackProvider} from './oauth-callbacks.mjs';
 import {sendTransmission,listTransmissions,decideTransmission} from './transmissions.mjs';
 import {askGpt,getGptAnswer,MAX_IMAGE_BASE64} from './gpt.mjs';
+import {replaceConnections,listConnections} from './connections.mjs';
 
 const headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 const result=(body,status=200,extra={})=>new Response(JSON.stringify(body),{status,headers:{...headers,...extra}});
@@ -256,16 +257,18 @@ async function relay(req,env){
 }
 // Native Android inbox: no browser CORS access, and no mutation or provider calls.
 // The bearer is the same read-only inbox credential; Origin is NOT authentication.
-async function androidRelay(req,env){
+async function androidRelay(req,env,connections=false){
  if(req.method!=='GET')return result({error:'Method not allowed'},405,{Allow:'GET'});
  if(req.headers.has('Origin')||req.headers.has('Sec-Fetch-Site'))return result({error:'Native client only'},403);
  const key=env.DIXIE_RELAY_KEY;
  if(!configuredKey(key)||await same(key,env.DIXIE_OWNER_KEY)||await same(key,env.DIXIE_DASHBOARD_KEY)||await same(key,env.DIXIE_CHATGPT_KEY)||await same(key,env.DIXIE_DECISION_KEY)||await same(key,env.OPENAI_API_KEY))return result({error:'Ghost Deck relay key not configured or not distinct'},503);
  if(!await same(req.headers.get('Authorization'),'Bearer '+key))return result({error:'Unauthorized'},401);
  const amounts=new URL(req.url).searchParams.getAll('limit');
- if(amounts.length>1||(amounts.length===1&&!/^(?:[1-9]|[1-4][0-9]|50)$/.test(amounts[0])))return result({error:'Invalid limit'},400);
- try{return result(await listTransmissions(env.DB,amounts.length?Number(amounts[0]):30))}
- catch{return result({error:'Ghost Deck inbox unavailable'},503)}
+ const maximum=connections?10:50, fallback=connections?10:30;
+ if(amounts.length>1||(amounts.length===1&&(!/^(?:[1-9]|[1-4][0-9]|50)$/.test(amounts[0])||Number(amounts[0])>maximum)))return result({error:'Invalid limit'},400);
+ const limit=amounts.length?Number(amounts[0]):fallback;
+ try{return result(connections?await listConnections(env.DB,limit):await listTransmissions(env.DB,limit))}
+ catch{return result({error:connections?'Recent Connections unavailable':'Ghost Deck inbox unavailable'},503)}
 }
 // Dedicated owner-only decision endpoint. The existing relay key stays read-only.
 const decisionInput=z.object({id:z.string().uuid(),status:z.enum(['approved','denied']),note:z.string().trim().max(500).optional()}).strict();
@@ -311,6 +314,20 @@ async function chatgptRelay(req,env){
   return result(await sendTransmission(env.DB,parsed.data,'ChatGPT'),201);
  }catch(e){return result({error:e instanceof SyntaxError?'Invalid transmission':'Ghost Link inbox unavailable'},e instanceof SyntaxError?400:503)}
 }
+// Private Ghost Link writer; deliberately not exposed through the Claude/Gemini OAuth MCP.
+// This credential can replace the feed but cannot read it or use the Android relay.
+async function chatgptConnections(req,env){
+ if(req.method!=='POST')return result({error:'Method not allowed'},405,{Allow:'POST'});
+ if(req.headers.has('Origin')||req.headers.has('Sec-Fetch-Site'))return result({error:'Service client only'},403);
+ const key=env.DIXIE_CHATGPT_KEY;
+ if(!configuredKey(key)||await same(key,env.DIXIE_OWNER_KEY)||await same(key,env.DIXIE_DASHBOARD_KEY)||await same(key,env.DIXIE_RELAY_KEY)||await same(key,env.DIXIE_DECISION_KEY)||await same(key,env.OPENAI_API_KEY))return result({error:'Ghost Link service key not configured or not distinct'},503);
+ if(!await same(req.headers.get('Authorization'),'Bearer '+key))return result({error:'Unauthorized'},401);
+ try{
+  const body=await req.text();
+  if(new TextEncoder().encode(body).length>65536)return result({error:'Request too large'},413);
+  return result(await replaceConnections(env.DB,JSON.parse(body)));
+ }catch(e){const invalid=e instanceof SyntaxError||e instanceof InputError;return result({error:invalid?'Invalid conversation metadata':'Recent Connections unavailable'},invalid?400:503)}
+}
 export default {async fetch(req,env={},ctx){
  const path=new URL(req.url).pathname;
  if(req.method==='GET'&&(path==='/'||path==='/health')){
@@ -323,6 +340,8 @@ export default {async fetch(req,env={},ctx){
  if(path==='/api/voice')return voiceRoute(req,env,DASHBOARD_ORIGIN,async key=>await validDecisionKey(env)&&await same(key,env.DIXIE_DECISION_KEY),ctx);
  if(path==='/api/transmissions')return relay(req,env);
  if(path==='/api/android/transmissions')return androidRelay(req,env);
+ if(path==='/api/android/connections')return androidRelay(req,env,true);
+ if(path==='/api/chatgpt/connections')return chatgptConnections(req,env);
  if(path==='/api/transmissions/decision')return decisions(req,env);
  if(path==='/api/chatgpt/transmissions')return chatgptRelay(req,env);
  if(path.startsWith('/api/'))return result({error:'Not found'},404);
