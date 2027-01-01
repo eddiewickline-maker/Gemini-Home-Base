@@ -140,6 +140,56 @@ const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test
   const androidLimited=await read(await req(androidPath+'?limit=1',{headers:androidHeaders}),200);
   assert.equal(androidLimited.items.length,1);assert.equal(androidLimited.items[0].id,androidFull.items[0].id);
   assert.equal(androidLimited.pendingCount,1);
+  {
+  // The feed is distinct from notifications and the vault. Only the service can write;
+  // only the native relay can read. All sample titles, URLs and times are fictional.
+  const feedPath='/api/android/connections', writeFeed='/api/chatgpt/connections';
+  const feedEmpty=await req(feedPath,{headers:androidHeaders});
+  assert.equal(feedEmpty.headers.get('Cache-Control'),'no-store');
+  assert.equal(feedEmpty.headers.get('Access-Control-Allow-Origin'),null);
+  assert.deepEqual(await read(feedEmpty,200),{items:[]});
+  assert.equal((await req(feedPath)).status,401);
+  for(const key of [owner,dashboard,chatgpt,decision,claudeToken.access_token]){
+   assert.equal((await req(feedPath,{headers:{Authorization:'Bearer '+key}})).status,401);
+  }
+  assert.equal((await req(feedPath,{headers:{...androidHeaders,Origin:dash}})).status,403);
+  assert.equal((await req(feedPath,{headers:{...androidHeaders,'Sec-Fetch-Site':'same-origin'}})).status,403);
+  assert.equal((await post(feedPath,{items:[]},androidHeaders)).status,405);
+  for(const q of ['0','11','1.2','abc','','1&limit=2'])assert.equal((await req(feedPath+'?limit='+q,{headers:androidHeaders})).status,400);
+  for(const key of [owner,dashboard,relay,decision,claudeToken.access_token]){
+   assert.equal((await post(writeFeed,{items:[]},{Authorization:'Bearer '+key})).status,401);
+  }
+  assert.equal((await post(writeFeed,{items:[]})).status,401);
+  assert.equal((await post(writeFeed,{items:[]},{...cgHeaders,Origin:dash})).status,403);
+  assert.equal((await req(writeFeed,{headers:cgHeaders})).status,405);
+  const a='https://chatgpt.com/c/00000000-0000-4000-8000-000000000001';
+  const b='https://chatgpt.com/c/00000000-0000-4000-8000-000000000002';
+  const aa='https://chatgpt.com/g/g-p-local-test/c/00000000-0000-4000-8000-000000000001';
+  const snapshot={items:[{url:a,title:'Example title',updated_at:'2026-01-02T10:00:00Z'},{url:b,title:null,updated_at:1767348000},{url:aa,updated_at:'2026-01-02T12:00:00Z'}]};
+  const saved=await read(await post(writeFeed,snapshot,cgHeaders),200);
+  assert.deepEqual(saved,{count:2});
+  const expected={items:[{title:'Example title',url:aa,updated_at:'2026-01-02T12:00:00.000Z'},{title:'',url:b,updated_at:new Date(1767348000*1000).toISOString()}]};
+  assert.deepEqual(await read(await req(feedPath,{headers:androidHeaders}),200),expected);
+  assert.deepEqual(await read(await req(feedPath+'?limit=1',{headers:androidHeaders}),200),{items:[expected.items[0]]});
+  assert.deepEqual(await read(await post(writeFeed,snapshot,cgHeaders),200),saved);
+  for(const item of [{url:'https://chatgpt.com/share/00000000-0000-4000-8000-000000000001',updated_at:'2026-01-02T12:00:00Z'},{url:a+'?secret=fictional',updated_at:'2026-01-02T12:00:00Z'},{url:a,updated_at:'bad'},{url:a,updated_at:Date.now()+3600000},{url:a,updated_at:'2026-01-02T12:00:00Z',message:'absolutely not metadata'},{url:a,updated_at:'2026-01-02T12:00:00Z',title:'x'.repeat(151)}]){
+   assert.equal((await post(writeFeed,{items:[item]},cgHeaders)).status,400);
+  }
+  assert.equal((await post(writeFeed,{items:[],message:'not metadata'},cgHeaders)).status,400);
+  assert.equal((await post(writeFeed,{items:Array(51).fill(snapshot.items[0])},cgHeaders)).status,400);
+  assert.equal((await post(writeFeed,{items:[],extra:'x'.repeat(65536)},cgHeaders)).status,413);
+  assert.deepEqual(await read(await req(feedPath,{headers:androidHeaders}),200),expected);
+  const many={items:Array.from({length:12},(_,i)=>({url:'https://chatgpt.com/c/00000000-0000-4000-8000-'+String(i+10).padStart(12,'0'),updated_at:1767348000000+i*1000}))};
+  assert.deepEqual(await read(await post(writeFeed,many,cgHeaders),200),{count:10});
+  const recent=await read(await req(feedPath,{headers:androidHeaders}),200);
+  assert.equal(recent.items.length,10);
+  assert.equal(recent.items[0].url,many.items[11].url);
+  assert.ok(!recent.items.some(i=>i.url===a||i.url===aa));
+  assert.deepEqual(await read(await post(writeFeed,{items:[]},cgHeaders),200),{count:0});
+  assert.deepEqual(await read(await req(feedPath,{headers:androidHeaders}),200),{items:[]});
+  assert.deepEqual(await read(await req(androidPath,{headers:androidHeaders}),200),androidFull);
+  assert.deepEqual(await read(await req('/api/state',{headers:apiHeaders}),200),final);
+  }
   const dp='/api/transmissions/decision',dh={Origin:dash,Authorization:'Bearer '+decision};
   const answer={id:cgSent.id,status:'approved',note:'One test update only.'};
   assert.equal(relayAfterReply.pendingCount,1);assert.equal(relayAfterReply.pendingDecisions[0].id,cgSent.id);
@@ -168,6 +218,6 @@ const owner='local-test-owner-key-only-0123456789-abcdef', dashboard='local-test
   assert.deepEqual(await read(await req('/api/state',{headers:apiHeaders}),200),final);
   const db=await mf.getD1Database('DB');await db.prepare('INSERT INTO dixie_transmissions (id,sender,project,title,message,kind,createdAt) VALUES (?,?,?,?,?,?,?)').bind('legacy-test','Claude','','Old ping','Legacy','ping',1).run();
   const legacy=(await read(await req(cgPath,{headers:cgHeaders}),200)).items.find(x=>x.id==='legacy-test');assert.equal(legacy.platform,null);assert.equal(legacy.callsign,null);assert.equal(legacy.sender,'Claude');
-  console.log('PASS: Ghost Link authorized reply and Claude read-back,  Ghost Deck relay isolation,  Gemini and Claude OAuth PKCE registration and consent, unauthorized rejection, authenticated MCP, vault persistence, revision conflict and shared dashboard state.');
+  console.log('PASS: Recent Connections authenticated snapshot/read/replace/clear, metadata validation and inbox isolation; Ghost Link authorized reply and Claude read-back, Ghost Deck relay isolation,  Gemini and Claude OAuth PKCE registration and consent, unauthorized rejection, authenticated MCP, vault persistence, revision conflict and shared dashboard state.');
  }finally{await mf.dispose()}
 })().catch(e=>{console.error(e);process.exitCode=1});

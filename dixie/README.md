@@ -116,3 +116,46 @@ This route has no send, decision, vault or paid voice capability, and makes
 no OpenAI calls. Existing browser decision workflows remain separate. No new
 Cloudflare secret or migration is required when the existing read-only key
 is already valid. Deployment is required before Android can use the route.
+
+## Ghost Deck Recent Connections (private, metadata-only)
+
+Phase II Android receiver (Ghostdecklauncher issue #23) reads
+`GET /api/android/connections?limit=10` with the **existing read-only
+DIXIE_RELAY_KEY**, no browser Origin or Sec-Fetch-Site, and no CORS.
+The default and maximum are 10 (minimum 1); the response is
+`{"items":[{"title":"Example notes","url":"https://chatgpt.com/c/00000000-0000-4000-8000-000000000001","updated_at":"2026-01-02T10:00:00.000Z"}]}`.
+A new feed is empty. The launcher falls back to its saved conversation rows.
+
+Ghost Link's private server-side tool must be configured to invoke
+`POST /api/chatgpt/connections` on the same Worker, using its **existing
+DIXIE_CHATGPT_KEY** bearer (not the relay key). Suggested tool name:
+`update_recent_connections`. Input is an object with a single required
+`items` array (0–50); each item must have a private, canonical
+`https://chatgpt.com/c/<uuid>` or `https://chatgpt.com/g/g-…/c/<uuid>`
+URL, an actual conversation activity timestamp (ISO 8601 with timezone,
+Unix seconds or milliseconds), and optionally a title (max 150 chars,
+empty/null/missing if unknown). Use only known, verified titles. No message
+text, summaries, share URLs, query strings, fragments, provider secrets,
+or other fields. The publisher should send a complete latest snapshot,
+not individual incremental updates; do not publish incomplete history
+or an empty array due to a failed lookup. On success only `{"count":N}`
+is returned. A valid empty snapshot explicitly clears the feed.
+
+The worker validates the whole snapshot before replacing it, deduplicates
+by conversation UUID, sorts by actual activity, and retains at most ten
+rows in one D1 record. Previous rows are replaced, not accumulated. Repeated
+identical inputs are safe. A payload with forbidden fields/links/time
+returns 400, oversized input returns 413. The Android read key cannot
+write; the Ghost Link service key cannot read the feed; OAuth clients,
+other credentials, and browser-origin requests cannot access either route.
+All responses are non-cacheable. No inbox transmission is created, so
+unread counts, decisions and project notifications are unchanged. No
+conversation bodies or paid API calls are involved. The table is created
+on demand; no new secret or manual D1 migration required.
+
+Deployment and the separate Ghost Link tool registration are required
+before Dixie can publish the feed. Do not schedule a publisher until Ed
+authorizes it. Once the endpoint is available, restart the Android app:
+the Phase II client remembers a 404 until restart. If titles cannot be
+retrieved, send the verified URL and timestamp with an empty title; the app
+can use a saved title or activity date. Never infer titles from chat text.
